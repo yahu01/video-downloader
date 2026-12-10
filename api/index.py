@@ -428,10 +428,10 @@ def _upstream_headers(u):
         h["Referer"] = "https://www.douyin.com/"
     elif "tikwm" in host:
         h["Referer"] = "https://www.tikwm.com/"
+    elif "mirrorakam" in host or "bilivideo" in host or "bilibili" in host or "hdslb" in host:
+        h["Referer"] = "https://www.bilibili.com/"   # B站视频CDN（含akam镜像）
     elif "tiktok" in host or "akamaized" in host or "byteoversea" in host or "muscdn" in host or "musical" in host:
         h["Referer"] = "https://www.tiktok.com/"
-    elif "bilibili" in host or "hdslb" in host:
-        h["Referer"] = "https://www.bilibili.com/"
     h["Range"] = "bytes=0-"
     return h
 
@@ -715,6 +715,17 @@ def api_parse():
             return Response(buf, mimetype="application/zip",
                             headers={"Content-Disposition": _cd_header(safe + "-images", "zip")})
 
+    # 哔哩哔哩：WAF 封 Vercel 机房 IP（网页 412），改走未封锁的
+    # pagelist + playurl(platform=html5) API 链，免登录拿 360P/720P 直链
+    if BILI_RE.search(url):
+        try:
+            return _bili_parse_impl(url, lang)
+        except _BiliError as e:
+            return jsonify(error=_e(str(e), str(e), lang)), 400
+        except Exception:
+            return jsonify(error=_e("哔哩哔哩解析暂时不可用，请稍后重试",
+                                    "Bilibili parsing temporarily unavailable, retry later", lang)), 502
+
     # 抖音 / TikTok：优先 tikwm 第三方解析（无水印直链，绕开双平台风控）
     if DOUYIN_RE.search(url) or re.search(r"tiktok\.com", url, re.I):
         tk = _tikwm_resolve(url)
@@ -859,6 +870,71 @@ def api_parse():
                    thumbnail=info.get("thumbnail") or "",
                    formats=fmts, has_ffmpeg=bool(ffmpeg_path()),
                    cloud=True)
+
+
+class _BiliError(Exception):
+    pass
+
+
+_BILI_HDRS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125.0 Safari/537.36",
+              "Referer": "https://www.bilibili.com/", "Accept": "application/json"}
+
+
+def _bili_parse_impl(url, lang):
+    import requests as _rq
+    # bvid 提取；b23.tv 短链先无跳转拿 Location（b23.tv 本身未封锁 302）
+    m = re.search(r"BV[0-9A-Za-z]{10}", url)
+    if not m and "b23.tv" in url:
+        try:
+            rr = _rq.get(url, headers=_BILI_HDRS, timeout=15, allow_redirects=False)
+            m = re.search(r"BV[0-9A-Za-z]{10}", rr.headers.get("Location") or "")
+        except Exception:
+            pass
+    if not m:
+        raise _BiliError("无法识别B站视频号，请使用完整的 bilibili.com 视频链接"
+                         if lang != "en" else
+                         "Cannot extract BV id — please paste the full bilibili.com video link")
+    bvid = m.group(0)
+
+    # pagelist：cid + 标题 + 时长（未封锁端点）
+    pl = _rq.get(f"https://api.bilibili.com/x/player/pagelist?bvid={bvid}",
+                 headers=_BILI_HDRS, timeout=20).json()
+    if pl.get("code") != 0 or not pl.get("data"):
+        raise _BiliError("视频不存在或已删除" if lang != "en" else "Video not found or deleted")
+    pages = pl["data"]
+    cid = pages[0].get("cid")
+    title = (pages[0].get("part") or bvid)[:80]
+    duration = pages[0].get("duration")
+
+    # playurl：免登录 html5 通道，qn=116 拿 720P，qn=16 拿 360P
+    def _pu(qn):
+        u = (f"https://api.bilibili.com/x/player/playurl?bvid={bvid}&cid={cid}"
+             f"&qn={qn}&type=&otype=json&platform=html5&high_quality=1")
+        return _rq.get(u, headers=_BILI_HDRS, timeout=20).json()
+
+    direct, fmts = {}, []
+    hj = _pu(116)
+    if hj.get("code") == 0 and hj.get("data", {}).get("durl"):
+        q0 = hj["data"]["durl"][0]
+        desc = (hj["data"].get("accept_description") or ["高清 720P"])[0]
+        direct["hd"] = q0.get("url")
+        fmts.append({"format_id": "hd", "ext": "mp4", "label": desc or "高清 720P"})
+    sj = _pu(16)
+    if sj.get("code") == 0 and sj.get("data", {}).get("durl"):
+        u16 = sj["data"]["durl"][0].get("url")
+        if u16 and u16 != direct.get("hd"):
+            direct["sd"] = u16
+            fmts.append({"format_id": "sd", "ext": "mp4", "label": "流畅 360P"})
+
+    if not direct:
+        raise _BiliError("未拿到可用直链（可能为会员/地区限制视频）"
+                         if lang != "en" else
+                         "No accessible stream (possibly premium/region-locked)")
+
+    return jsonify(type="video", thirdparty=True, id=bvid,
+                   title=title, uploader="", duration=duration,
+                   extractor="哔哩哔哩", webpage_url=url,
+                   thumbnail="", formats=fmts, direct=direct, has_ffmpeg=False)
 
 
 def _e(zh, en, lang):

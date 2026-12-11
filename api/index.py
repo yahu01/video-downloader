@@ -1509,11 +1509,6 @@ def _diag404(e):
     return e
 
 
-@app.get("/")
-def index():
-    return send_from_directory(os.path.join(os.path.dirname(__file__), "..", "public"), "index.html")
-
-
 @app.get("/favicon.ico")
 def favicon():
     return Response(b"", mimetype="image/x-icon")

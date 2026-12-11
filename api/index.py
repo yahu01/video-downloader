@@ -1257,22 +1257,17 @@ def admin_config_set():
 @app.get("/")
 def home_page():
     """单站点入口：dl. 旧域名 302 到主域；按访客 IP 国家注入默认语言"""
-    import traceback
-    if request.args.get("__tb") is not None:
-        return jsonify(tb=traceback.format_exc() if False else "ok-marker", host=request.host)
     host = (request.host or "").lower()
     if host.startswith("dl."):
         return redirect("https://thecode.top/", code=302)
     country = (request.headers.get("x-vercel-ip-country") or "").upper()
     lang = "zh" if country == "CN" else "en"
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "public", "index.html")
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "index.html")
     try:
         with open(path, encoding="utf-8") as fh:
             html = fh.read()
         html = html.replace("__INIT_LANG__", lang)
     except Exception:
-        if request.args.get("__tb") is not None:
-            return jsonify(tb=traceback.format_exc()[-1200:], path=path), 500
         return send_from_directory(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "public"), "index.html")
     resp = Response(html, mimetype="text/html")
     resp.headers["Cache-Control"] = "no-store"

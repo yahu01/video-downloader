@@ -705,18 +705,32 @@ async function batch(urls){
     const st = document.getElementById("pl-"+i);
     try{
       const j = await api("/api/parse", {url:urls[i]});
-      if(j.type === "video"){
-        if(st) st.className = "status st-run", st.textContent = "⏳";
-        const r = await fetch(streamUrl(j.webpage_url || urls[i], "b", j.title), {headers:{"X-UI-Lang":LANG}});
-        if(!r.ok) throw new Error(r.status);
-        const blob = await r.blob();
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(blob);
-        a.download = (j.title || ("video"+i)).slice(0,70) + ".mp4";
-        a.click(); URL.revokeObjectURL(a.href);
-        q++; if(st){ st.className="status st-ok"; st.textContent = "✅"; }
-      }else{ f++; if(st){ st.className="status st-err"; st.textContent = "❌"; } }
-    }catch(e){ f++; if(st){ st.className="status st-err"; st.textContent = "❌"; } }
+      if(j.type !== "video"){ f++; if(st){ st.className="status st-err"; st.textContent = "❌"; } continue; }
+      if(st) st.className = "status st-run", st.textContent = "⏳";
+      // 抖音/TikTok/B站等第三方直链走 /api/stream（Vercel 上 yt-dlp 路径会被平台 WAF 拦）
+      const d = j.direct || {};
+      const du = j.thirdparty ? (d.hd || d.play || d.sd) : null;
+      const fetchUrl = du
+        ? "/api/stream?u=" + encodeURIComponent(du) + "&name=" + encodeURIComponent((j.title||("video"+i)).slice(0,70)) + "&ext=mp4"
+        : streamUrl(j.webpage_url || urls[i], "b", j.title);
+      let lastErr = null, blob = null;
+      for(let att=0; att<2 && !blob; att++){
+        try{
+          const r = await fetch(fetchUrl, {headers:{"X-UI-Lang": LANG}});
+          if(!r.ok){ const je = await r.json().catch(()=>({})); throw new Error(je.error || ("HTTP " + r.status)); }
+          blob = await r.blob();
+        }catch(e){
+          lastErr = e;
+          if(att === 0) await new Promise(res=>setTimeout(res, 1500));
+        }
+      }
+      if(!blob) throw lastErr || new Error("download failed");
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = (j.title || ("video"+i)).replace(/[\\/:*?"<>|#]+/g,"_").slice(0,70) + ".mp4";
+      a.click(); URL.revokeObjectURL(a.href);
+      q++; if(st){ st.className="status st-ok"; st.textContent = "✅"; }
+    }catch(e){ f++; if(st){ st.className="status st-err"; st.textContent = "❌"; if(e && e.message) st.title = e.message; } }
   }
   toast(t("batchDone")(q, f), f?"err":"ok");
 }

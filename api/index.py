@@ -1257,9 +1257,6 @@ def admin_config_set():
 @app.get("/")
 def home_page():
     """单站点入口：dl. 旧域名 302 到主域；按访客 IP 国家注入默认语言"""
-    host = (request.host or "").lower()
-    if host.startswith("dl."):
-        return redirect("https://thecode.top/", code=302)
     country = (request.headers.get("x-vercel-ip-country") or "").upper()
     lang = "zh" if country == "CN" else "en"
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "index.html")

@@ -512,22 +512,33 @@ function renderGallery(v){
 async function dlBlob(u, name, ext){
   const zh = LANG !== "en";
   toast(zh ? "⏳ 开始下载…" : "⏳ Downloading…", "ok");
-  try{
-    const r = await fetch("/api/stream?u=" + encodeURIComponent(u) + "&name=" + encodeURIComponent((name||"video").slice(0,70)) + "&ext=" + ext, {headers:{"X-UI-Lang": LANG}});
-    if(!r.ok){
-      const j = await r.json().catch(()=>({}));
-      throw new Error(j.error || ("HTTP " + r.status));
+  const url = "/api/stream?u=" + encodeURIComponent(u) + "&name=" + encodeURIComponent((name||"video").slice(0,70)) + "&ext=" + ext;
+  let lastErr = null;
+  for(let attempt=0; attempt<2; attempt++){
+    try{
+      const r = await fetch(url, {headers:{"X-UI-Lang": LANG}});
+      if(!r.ok){
+        const j = await r.json().catch(()=>({}));
+        throw new Error(j.error || ("HTTP " + r.status));
+      }
+      const blob = await r.blob();
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = ((name||"video").replace(/[\\/:*?"<>|#]+/g,"_").slice(0,60)) + "." + ext;
+      a.click();
+      setTimeout(()=>URL.revokeObjectURL(a.href), 30000);
+      toast(zh ? "✅ 已保存到下载" : "✅ Saved to downloads", "ok");
+      return;
+    }catch(e){
+      lastErr = e;
+      if(attempt === 0){
+        toast(zh ? "⚠️ 网络波动，自动重试中…" : "⚠️ Network hiccup, retrying…", "ok");
+        await new Promise(res=>setTimeout(res, 1200));
+      }
     }
-    const blob = await r.blob();
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = ((name||"video").replace(/[\\/:*?"<>|#]+/g,"_").slice(0,60)) + "." + ext;
-    a.click();
-    setTimeout(()=>URL.revokeObjectURL(a.href), 30000);
-    toast(zh ? "✅ 已保存到下载" : "✅ Saved to downloads", "ok");
-  }catch(e){
-    toast((zh ? "❌ 下载失败：" : "❌ Download failed: ") + e.message + (zh ? "（点按钮可重试）" : " (click to retry)"), "err");
   }
+  toast((zh ? "❌ 下载失败：" : "❌ Download failed: ") + (lastErr ? lastErr.message : "") +
+        (zh ? "（网络不稳，稍后再试或换 dl.thecode.top 入口）" : " (unstable network — retry later or use dl.thecode.top)"), "err");
 }
 
 function renderThirdparty(v){

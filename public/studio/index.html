@@ -1,0 +1,498 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>拆片 Studio｜网页版 · 专业拉片台</title>
+<meta name="description" content="拆片 Studio 网页版仅处理本地视频，免费、无需登录。导入本地视频，逐帧查看、镜头探测、分镜生成与 AI 整片拉片分析。">
+<meta name="theme-color" content="#161618">
+<meta name="cutgo-web-local" content="1">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icons/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="./icons/icon-192.png">
+<link rel="stylesheet" href="./studio.css">
+<script>
+// 早期错误收集：模块加载 / 运行错误记到 window.__errs，方便在控制台排查
+window.__errs = [];
+try { sessionStorage.__loads = (+sessionStorage.__loads || 0) + 1; } catch (e) {}
+addEventListener('error', (e) => window.__errs.push((e.message || 'resource error') + ' @' + (e.filename || (e.target && e.target.src) || '').split('/').pop() + ':' + (e.lineno || '')));
+addEventListener('unhandledrejection', (e) => window.__errs.push('rejection: ' + (e.reason && (e.reason.stack || e.reason))));
+// 控制台告警也留一份（最多 60 条），「帮助 › 运行诊断」里可以看
+window.__logs = [];
+for (const level of ['warn', 'error']) {
+  const orig = console[level].bind(console);
+  console[level] = (...args) => { window.__logs.push(level + ': ' + args.map((x) => (x && (x.stack || x.message)) || String(x)).join(' ')); if (window.__logs.length > 60) window.__logs.shift(); orig(...args); };
+}
+</script>
+</head>
+<body>
+
+<!-- 图标库 -->
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-library" viewBox="0 0 24 24"><path d="M3 5h18v4H3zM5 9v10h14V9M10 13h4"/></symbol>
+  <symbol id="i-import" viewBox="0 0 24 24"><path d="M12 3v11M7 9l5 5 5-5M4 19h16"/></symbol>
+  <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 15V4M7 9l5-5 5 5M4 20h16"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></symbol>
+  <symbol id="i-keyboard" viewBox="0 0 24 24"><path d="M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M7 14h10"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14 0 18M12 3c-3 3.5-3 14 0 18"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17h.01"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.5-6.5 8-6.5s8 2.5 8 6.5"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M7 5l12 7-12 7z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M7 5h4v14H7zM13 5h4v14h-4z"/></symbol>
+  <symbol id="i-start" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M6 5v14M19 5l-10 7 10 7z"/></symbol>
+  <symbol id="i-end" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M18 5v14M5 5l10 7-10 7z"/></symbol>
+  <symbol id="i-step-back" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M18 5l-10 7 10 7z"/></symbol>
+  <symbol id="i-step-fwd" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M6 5l10 7-10 7z"/></symbol>
+  <symbol id="i-loop" viewBox="0 0 24 24"><path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h14M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3"/></symbol>
+  <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 21V4M5 4h12l-2.5 4L17 12H5"/></symbol>
+  <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></symbol>
+  <symbol id="i-scissors" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.1 8.1L20 20M14.5 12.3L20 4M14.5 11.7L8.1 15.9"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-zoom-in" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3M11 8v6M8 11h6"/></symbol>
+  <symbol id="i-zoom-out" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3M8 11h6"/></symbol>
+  <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+  <symbol id="i-detect" viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 9h16M4 15h16M9 4v16M15 4v16"/></symbol>
+  <symbol id="i-select" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M5 3l14 8-6.5 1.5L9 19z"/></symbol>
+  <symbol id="i-inout" viewBox="0 0 24 24"><path d="M8 4H5v16h3M16 4h3v16h-3"/></symbol>
+  <symbol id="i-captions" viewBox="0 0 24 24"><path d="M3 6h18v12H3zM7 12h4M13 12h4M7 15h7"/></symbol>
+  <symbol id="i-audio" viewBox="0 0 24 24"><path d="M4 10v4M8 6v12M12 3v18M16 7v10M20 10v4"/></symbol>
+  <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V6l11-2v12"/><circle cx="7" cy="18" r="2"/><circle cx="18" cy="16" r="2"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><path d="M9 9h11v11H9zM5 15V4h11"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12l5 5L20 7"/></symbol>
+  <symbol id="i-chev-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-chev-right" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+  <symbol id="i-chev-left" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3l2.8 5.8 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.7l6.2-.9z"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M4 20h16"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 24 24"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="M21 16l-5-5-9 8"/></symbol>
+  <symbol id="i-film" viewBox="0 0 24 24"><path d="M3 5h18v14H3zM7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4"/></symbol>
+  <symbol id="i-table" viewBox="0 0 24 24"><path d="M3 5h18v14H3zM3 10h18M9 10v9"/></symbol>
+  <symbol id="i-board" viewBox="0 0 24 24"><path d="M3 5h8v6H3zM13 5h8v6h-8zM3 13h8v6H3zM13 13h8v6h-8z"/></symbol>
+  <symbol id="i-text" viewBox="0 0 24 24"><path d="M5 5h14M12 5v14M9 19h6"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M4 10h10a5 5 0 0 1 0 10h-3M4 10l4-4M4 10l4 4"/></symbol>
+  <symbol id="i-redo" viewBox="0 0 24 24"><path d="M20 10H10a5 5 0 0 0 0 10h3M20 10l-4-4M20 10l-4 4"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M11 3l1.8 5.2L18 10l-5.2 1.8L11 17l-1.8-5.2L4 10l5.2-1.8zM19 16l.6 1.7 1.7.6-1.7.6-.6 1.7-.6-1.7-1.7-.6 1.7-.6z"/></symbol>
+  <symbol id="i-volume" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9zM16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></symbol>
+  <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9zM16 9l5 6M21 9l-5 6"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><path d="M6 12h.01M12 12h.01M18 12h.01"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></symbol>
+  <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M19 14v6H4V5h6"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.5 1.5M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.5-1.5"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7h6l2 2h10v10H3zM3 7V5h6l2 2"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 3l10 18H2zM12 10v5M12 18h.01"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></symbol>
+  <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M7 3h10v18l-5-4-5 4z"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4l11-11-4-4L4 16zM13 7l4 4"/></symbol>
+  <symbol id="i-frame" viewBox="0 0 24 24"><path d="M4 4h16v16H4zM8 4v16M16 4v16M4 8h16M4 16h16"/></symbol>
+  <symbol id="i-bw" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z"/></symbol>
+</svg>
+
+<header id="banner" class="banner">
+  <div class="bn-group">
+    <a id="bn-home" class="icon-btn" href="/" title="返回首页"><svg class="i"><use href="#i-home"/></svg></a>
+    <button id="bn-library" class="icon-btn" title="工程库"><svg class="i"><use href="#i-library"/></svg></button>
+    <button id="bn-import" class="icon-btn" title="导入素材"><svg class="i"><use href="#i-import"/></svg></button>
+    <button id="bn-settings" class="icon-btn" title="偏好设置"><svg class="i"><use href="#i-settings"/></svg></button>
+    <button id="bn-keys" class="icon-btn" title="快捷键"><svg class="i"><use href="#i-keyboard"/></svg></button>
+    <a id="bn-site" class="icon-btn" href="/" title="官网"><svg class="i"><use href="#i-globe"/></svg></a>
+    <button id="bn-help" class="icon-btn" title="帮助"><svg class="i"><use href="#i-help"/></svg></button>
+  </div>
+  <a id="bn-brand" class="bn-brand" href="./"><b>拆片</b><span>Studio</span></a>
+  <nav class="bn-views seg" role="tablist" aria-label="工作区视图">
+    <button role="tab" data-view="workspace" class="on">工作区</button>
+    <button role="tab" data-view="audio">声音分析</button>
+    <button role="tab" data-view="canvas">画布</button>
+  </nav>
+  <div class="bn-group right">
+    <button id="bn-account" class="ghost-btn" title="个人中心"><svg class="i"><use href="#i-user"/></svg><span id="bn-account-label">个人中心</span></button>
+    <button id="bn-lang" class="ghost-btn" title="切换语言">EN</button>
+    <button id="bn-export" class="primary-btn"><svg class="i"><use href="#i-export"/></svg>导出</button>
+  </div>
+</header>
+
+<main id="main">
+  <!-- ============ 工作区 ============ -->
+  <section id="view-workspace" class="view ws">
+    <aside id="left" class="pane">
+      <div class="pane-tabs" role="tablist">
+        <button role="tab" data-ltab="assets" class="on">素材</button>
+        <button role="tab" data-ltab="scopes">示波与色彩</button>
+      </div>
+
+      <div id="pane-assets" class="pane-body">
+        <div class="assets-subtabs" role="tablist">
+          <button role="tab" data-atab="videos" class="on">视频 <em id="cnt-videos">0</em></button>
+          <button role="tab" data-atab="images">图片 <em id="cnt-images">0</em></button>
+          <button role="tab" data-atab="boards">分镜 <em id="cnt-boards">0</em></button>
+        </div>
+        <div class="assets-tools">
+          <button id="btn-assets-all" class="mini-btn">全选</button>
+          <button id="btn-assets-del" class="mini-btn danger">删除</button>
+          <span class="spacer"></span>
+          <button id="btn-assets-export" class="primary-btn xs"><svg class="i"><use href="#i-export"/></svg>导出</button>
+        </div>
+        <div id="assets-grid" class="assets-grid"></div>
+        <div id="assets-empty" class="empty-tip">暂无素材</div>
+        <div class="assets-foot">
+          <input id="assets-size" type="range" min="0" max="2" step="1" value="1" title="素材大小">
+          <button id="btn-assets-layout" class="icon-btn xs" title="切换网格 / 列表"><svg class="i"><use href="#i-list"/></svg></button>
+        </div>
+        <div class="lib-bar">
+          <span class="dim">本地库</span>
+          <span id="lib-usage" class="dim mono"></span>
+          <button id="btn-lib-storage" class="mini-btn">占用详情</button>
+        </div>
+      </div>
+
+      <div id="pane-scopes" class="pane-body" hidden>
+        <div class="scope-block">
+          <div class="scope-head"><span>亮度波形</span><button class="icon-btn xs" data-scope-expand="luma" title="放大"><svg class="i"><use href="#i-expand"/></svg></button></div>
+          <canvas id="scope-luma" class="scope-canvas"></canvas>
+        </div>
+        <div class="scope-block">
+          <div class="scope-head"><span>RGB 分量</span><button class="icon-btn xs" data-scope-expand="parade" title="放大"><svg class="i"><use href="#i-expand"/></svg></button></div>
+          <canvas id="scope-parade" class="scope-canvas"></canvas>
+        </div>
+        <div class="scope-block">
+          <div class="scope-head"><span>矢量图</span><button class="icon-btn xs" data-scope-expand="vector" title="放大"><svg class="i"><use href="#i-expand"/></svg></button></div>
+          <canvas id="scope-vector" class="scope-canvas"></canvas>
+        </div>
+        <div class="scope-block">
+          <div class="scope-head"><span>伪色图</span><button class="icon-btn xs" data-scope-expand="false" title="放大"><svg class="i"><use href="#i-expand"/></svg></button></div>
+          <canvas id="scope-false" class="scope-canvas short"></canvas>
+        </div>
+        <div class="scope-block">
+          <div class="scope-head"><span>画面色板</span><small class="dim">点击复制 HEX · 悬停查看占比</small></div>
+          <div id="palette" class="palette"></div>
+        </div>
+        <div class="pane-tools bottom">
+          <button id="btn-scopes-export" class="ghost-btn sm"><svg class="i"><use href="#i-export"/></svg>导出</button>
+        </div>
+      </div>
+    </aside>
+
+    <div id="split-left" class="split v" title="拖拽调整素材栏与节目区；双击恢复默认"></div>
+
+    <div id="center" class="center">
+      <div id="monitor" class="monitor">
+        <div class="mon-head">
+          <span id="mon-title" class="mon-title dim">网页版 · 面向本地视频的专业拉片台</span>
+          <button id="mon-import" class="primary-btn xs" hidden><svg class="i"><use href="#i-import"/></svg>导入视频</button>
+        </div>
+        <div id="stage" class="stage">
+          <canvas id="stage-canvas"></canvas>
+          <div id="stage-scrub" class="stage-scrub" title="播放进度"><i></i></div>
+          <div id="stage-empty" class="stage-empty">
+            <h1 class="brand-mark"><b>拆片</b> Studio</h1>
+            <p class="tagline">逐帧看片、探测镜头，AI 整片分析与分镜整理</p>
+            <button id="btn-empty-import" class="primary-btn"><svg class="i"><use href="#i-import"/></svg>导入本地视频</button>
+            <button id="btn-demo" class="link-btn">打开示例项目 ›</button>
+            <p class="dim small">文件仅在浏览器本地处理 · 进度自动保存</p>
+            <p class="dim small">支持 MP4 / MOV / WebM / M4V，可直接拖入</p>
+          </div>
+          <div id="stage-osd" class="stage-osd" hidden>
+            <span id="osd-zoom" class="osd-chip">100%</span>
+            <span id="osd-aids" class="osd-chip"></span>
+          </div>
+          <canvas id="stage-scope" class="stage-scope" hidden></canvas>
+          <button id="osd-scope-close" class="icon-btn xs" hidden title="关闭悬浮示波"><svg class="i"><use href="#i-close"/></svg></button>
+        </div>
+        <div class="mon-bar">
+          <span class="tc"><span id="tc-cur">00:00:00:00</span><small id="tc-total"> / 00:00:00:00</small></span>
+          <div class="transport">
+            <button data-act="goStart" title="回到开头 (Home)"><svg class="i"><use href="#i-start"/></svg></button>
+            <button data-act="prevCut" title="上一剪辑点 (↑)"><svg class="i"><use href="#i-step-back"/></svg></button>
+            <button data-act="play" id="btn-play" class="play" title="播放 / 暂停 (空格)"><svg class="i"><use href="#i-play"/></svg></button>
+            <button data-act="nextCut" title="下一剪辑点 (↓)"><svg class="i"><use href="#i-step-fwd"/></svg></button>
+            <button data-act="goEnd" title="到结尾 (End)"><svg class="i"><use href="#i-end"/></svg></button>
+            <span class="sep"></span>
+            <button data-act="stepBack" title="逐帧后退 (←)"><svg class="i"><use href="#i-chev-left"/></svg></button>
+            <button data-act="stepFwd" title="逐帧前进 (→)"><svg class="i"><use href="#i-chev-right"/></svg></button>
+            <span class="sep"></span>
+            <div class="speed" title="倍速 (J − / L + / K 重置)">
+              <button data-act="slow">−</button><span id="speed-val">1.0x</span><button data-act="fast">＋</button>
+            </div>
+            <button data-act="loop" id="btn-loop" title="循环当前镜头 / 选区 (P)"><svg class="i"><use href="#i-loop"/></svg></button>
+            <button data-act="zoom" title="画面缩放 (Z)"><svg class="i"><use href="#i-zoom-in"/></svg></button>
+            <button data-act="aids" title="画面辅助 · 示波 / 伪色 / 黑白"><svg class="i"><use href="#i-eye"/></svg></button>
+            <button data-act="marker" title="添加标记 (M)"><svg class="i"><use href="#i-flag"/></svg></button>
+            <button data-act="still" title="存入静帧 (S)"><svg class="i"><use href="#i-camera"/></svg></button>
+            <button data-act="export" title="导出片段 / 当前帧 (Ctrl+E)"><svg class="i"><use href="#i-export"/></svg></button>
+            <button data-act="detect" id="btn-detect" class="primary-btn xs" title="镜头探测"><svg class="i"><use href="#i-detect"/></svg>镜头探测</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="split-deck" class="split h" title="拖拽调整时间线高度；双击恢复默认"></div>
+
+      <div id="deck" class="deck">
+        <div class="deck-head">
+          <div class="pane-tabs" role="tablist" aria-label="工作视图">
+            <button role="tab" data-dtab="timeline" class="on">时间线</button>
+            <button role="tab" data-dtab="table">分镜表</button>
+            <button role="tab" data-dtab="board">故事板</button>
+          </div>
+          <div id="deck-tools-timeline" class="deck-tools">
+            <button id="btn-tool-select" class="icon-btn sm on" title="选择工具 (V)"><svg class="i"><use href="#i-select"/></svg></button>
+            <button id="btn-tool-cut" class="icon-btn sm" title="在播放头处添加切点 (Ctrl+B)"><svg class="i"><use href="#i-scissors"/></svg></button>
+            <button id="btn-tool-inout" class="icon-btn sm" title="入点 / 出点 (I / O)"><svg class="i"><use href="#i-inout"/></svg></button>
+            <button id="btn-tool-subs" class="ghost-btn xs" title="智能字幕"><svg class="i"><use href="#i-captions"/></svg>智能字幕</button>
+            <button id="btn-tool-audio" class="ghost-btn xs" title="声音分析"><svg class="i"><use href="#i-spark"/></svg>声音分析</button>
+            <span class="spacer"></span>
+            <button id="btn-strip" class="icon-btn sm on" title="显示 / 隐藏胶片缩略图"><svg class="i"><use href="#i-film"/></svg></button>
+            <button data-zoom="out" class="icon-btn sm" title="缩小时间轴 (−)"><svg class="i"><use href="#i-zoom-out"/></svg></button>
+            <input id="tl-zoom" type="range" min="0" max="100" value="30" title="时间线缩放 (+ / −)">
+            <button data-zoom="in" class="icon-btn sm" title="放大时间轴 (+)"><svg class="i"><use href="#i-zoom-in"/></svg></button>
+          </div>
+          <div id="deck-tools-table" class="deck-tools" hidden>
+            <label class="check"><input type="checkbox" id="chk-thumbs" checked> 画面</label>
+            <span class="spacer"></span>
+            <button id="btn-cols" class="ghost-btn xs" title="列设置"><svg class="i"><use href="#i-settings"/></svg>列设置</button>
+            <button id="btn-open-canvas" class="ghost-btn xs"><svg class="i"><use href="#i-frame"/></svg>画布中打开</button>
+            <button id="btn-export-board" class="primary-btn xs"><svg class="i"><use href="#i-export"/></svg>导出分镜</button>
+          </div>
+          <div id="deck-tools-board" class="deck-tools" hidden>
+            <label class="check"><input type="checkbox" id="chk-autoplay" checked> 自动播放</label>
+            <span class="spacer"></span>
+            <button id="btn-open-canvas2" class="ghost-btn xs"><svg class="i"><use href="#i-frame"/></svg>画布中打开</button>
+            <button id="btn-export-board2" class="primary-btn xs"><svg class="i"><use href="#i-export"/></svg>导出分镜</button>
+          </div>
+        </div>
+        <div class="deck-body">
+          <div id="tl-wrap" class="tl-wrap">
+            <div id="tl-heads" class="tl-heads">
+              <button id="tl-head-video" class="tl-head" title="视频轨"><svg class="i"><use href="#i-film"/></svg></button>
+              <button id="tl-head-audio" class="tl-head" title="音频轨"><svg class="i"><use href="#i-audio"/></svg></button>
+            </div>
+            <div id="tl-canvas-wrap" class="tl-canvas-wrap">
+              <canvas id="tl-canvas"></canvas>
+              <div id="tl-scrollbar" class="tl-scrollbar"><div id="tl-thumb" class="tl-thumb"></div></div>
+            </div>
+            <canvas id="tl-meter" class="tl-meter" width="34" height="100"></canvas>
+          </div>
+          <div id="table-wrap" class="table-wrap" hidden>
+            <table id="shot-table" class="shot-table"><thead></thead><tbody></tbody></table>
+          </div>
+          <div id="board-wrap" class="board-wrap" hidden><div id="board-grid" class="board-grid"></div></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="split-right" class="split v" title="拖拽调整节目与 AI 面板；双击恢复默认"></div>
+
+    <aside id="right" class="pane">
+      <div class="pane-tabs" role="tablist">
+        <button role="tab" data-rtab="ai" class="on">AI 分析</button>
+        <button role="tab" data-rtab="subs">智能字幕</button>
+      </div>
+
+      <div id="pane-ai" class="pane-body">
+        <div class="seg wide" role="tablist">
+          <button data-aimode="shot" class="on">单镜分析</button>
+          <button data-aimode="film">整片分析</button>
+        </div>
+
+        <div id="ai-shot" class="ai-pane">
+          <div class="ai-shot-head">
+            <div class="min-w0">
+              <div class="dim small">当前镜</div>
+              <div id="ai-shot-title" class="ai-shot-title">—</div>
+              <div id="ai-shot-tc" class="mono dim small">—</div>
+            </div>
+            <button id="btn-ai-shot" class="primary-btn xs"><svg class="i"><use href="#i-spark"/></svg>AI 分析本镜</button>
+          </div>
+          <div class="row">
+            <button id="btn-ai-all" class="ghost-btn xs"><svg class="i"><use href="#i-spark"/></svg>AI 批量分析</button>
+            <button id="btn-ai-prev" class="icon-btn sm" title="上一镜"><svg class="i"><use href="#i-chev-left"/></svg></button>
+            <button id="btn-ai-next" class="icon-btn sm" title="下一镜"><svg class="i"><use href="#i-chev-right"/></svg></button>
+          </div>
+          <details id="ai-style" class="fold">
+            <summary>AI 分析指令 <span class="dim">导演拉片 · 点击展开编辑</span></summary>
+            <p class="dim small">只控制分析风格 / 视角；填写哪些列由「列设置」的 AI 开关决定。</p>
+            <textarea id="ai-style-text" rows="4" placeholder="例如：以商业广告导演视角，强调布光与机位"></textarea>
+          </details>
+          <div class="fld">
+            <div class="fld-head"><span>画面描述</span><button id="btn-ai-copy" class="mini-btn">复制</button></div>
+            <textarea id="f-content" rows="5" placeholder="选中后写入 AI 结果，也可手动编辑…"></textarea>
+          </div>
+          <div class="fld-grid">
+            <label class="fld"><span>景别构图</span><input id="f-shotSize"></label>
+            <label class="fld"><span>运镜</span><input id="f-camera"></label>
+            <label class="fld"><span>灯光</span><input id="f-lighting"></label>
+            <label class="fld"><span>备注</span><input id="f-note"></label>
+          </div>
+          <div class="fld">
+            <span>标签</span>
+            <div id="ai-tags" class="chips"></div>
+            <div class="row"><input id="ai-tag-input" placeholder="添加标签"><button id="btn-ai-tag" class="icon-btn sm" title="添加"><svg class="i"><use href="#i-plus"/></svg></button></div>
+          </div>
+          <div class="row">
+            <button id="btn-ai-fav" class="ghost-btn xs"><svg class="i"><use href="#i-star"/></svg>收藏此镜头</button>
+            <button id="btn-ai-del" class="ghost-btn xs danger"><svg class="i"><use href="#i-trash"/></svg>删除此镜头</button>
+          </div>
+          <div id="ai-progress" class="progress" hidden><div class="bar"></div><span></span></div>
+        </div>
+
+        <div id="ai-film" class="ai-pane" hidden>
+          <div id="film-empty" class="promo">
+            <h2>生成整片报告与分镜脚本</h2>
+            <p class="dim">基础拉片与导出免费 · AI 分析使用你自己的 API Key</p>
+            <button id="btn-ai-film" class="primary-btn wide"><svg class="i"><use href="#i-spark"/></svg>整片分析</button>
+            <p class="dim small" id="film-hint">需先有镜头：请先执行「镜头探测」</p>
+          </div>
+          <div id="film-body" hidden>
+            <div class="pane-tools">
+              <button id="btn-film-rerun" title="重新分析"><svg class="i"><use href="#i-refresh"/></svg>重新分析</button>
+              <button id="btn-film-copy" title="复制"><svg class="i"><use href="#i-copy"/></svg>复制</button>
+              <button id="btn-film-export" title="导出 Word"><svg class="i"><use href="#i-export"/></svg>导出 Word</button>
+            </div>
+            <section class="doc"><h3>影片概括</h3><p id="film-overview"></p></section>
+            <section class="doc"><h3>叙事结构与节奏</h3><div id="film-structure"></div></section>
+            <section class="doc"><h3>视听风格</h3><p id="film-style"></p></section>
+            <section class="doc"><h3>可借鉴之处</h3><ul id="film-takeaways"></ul></section>
+            <section class="doc"><h3>继续追问</h3><div id="film-chat"></div></section>
+            <div class="ask">
+              <textarea id="film-ask" rows="2" placeholder="追问，例如：第一支镜头的布光怎么复刻？"></textarea>
+              <button id="btn-film-send" class="primary-btn xs">发送</button>
+            </div>
+          </div>
+          <div id="film-progress" class="progress" hidden><div class="bar"></div><span></span></div>
+        </div>
+      </div>
+
+      <div id="pane-subs" class="pane-body" hidden>
+        <div class="seg wide"><button data-sub-range="sel">选区</button><button data-sub-range="all" class="on">全部</button></div>
+        <p class="hint">想只识别一段？在时间线上按 <kbd>I</kbd> 标记开始，按 <kbd>O</kbd> 标记结束。</p>
+        <label class="check"><input type="checkbox" id="subs-translate"> 同时翻译成中文</label>
+        <button id="btn-subs-run" class="primary-btn wide"><svg class="i"><use href="#i-mic"/></svg>生成全片字幕</button>
+        <p class="hint" id="subs-status">识别并翻译视频语音</p>
+        <div id="subs-list" class="subs-list"></div>
+        <div id="subs-progress" class="progress" hidden><div class="bar"></div><span></span></div>
+        <div class="pane-tools bottom">
+          <button id="btn-subs-srt">导出 SRT</button>
+          <button id="btn-subs-add">添加一条</button>
+          <button id="btn-subs-clear">清空</button>
+        </div>
+      </div>
+    </aside>
+  </section>
+
+  <!-- ============ 声音分析 ============ -->
+  <section id="view-audio" class="view av" hidden>
+    <header class="av-head">
+      <div class="av-title"><canvas id="av-thumb" width="56" height="32"></canvas><span id="av-name">—</span></div>
+      <div class="row">
+        <button id="btn-av-home" class="ghost-btn">声音主页</button>
+        <button id="btn-av-import" class="ghost-btn"><svg class="i"><use href="#i-import"/></svg>导入素材</button>
+        <button id="btn-av-analyze" class="primary-btn xs"><svg class="i"><use href="#i-spark"/></svg>分析选区</button>
+      </div>
+    </header>
+    <div class="av-transport">
+      <span id="av-tc" class="mono">00:00:00 / 00:00:00</span>
+      <button id="btn-av-play" class="icon-btn" title="播放 / 暂停"><svg class="i"><use href="#i-play"/></svg></button>
+      <button id="btn-av-loop" class="icon-btn" title="循环选区 (P)"><svg class="i"><use href="#i-loop"/></svg></button>
+      <button id="btn-av-mark" class="icon-btn" title="添加标记 (M)"><svg class="i"><use href="#i-bookmark"/></svg></button>
+      <span class="spacer"></span>
+      <button id="btn-av-mute" class="icon-btn" title="静音"><svg class="i"><use href="#i-volume"/></svg></button>
+      <span class="dim">1x</span>
+      <button data-avzoom="out" class="icon-btn xs"><svg class="i"><use href="#i-zoom-out"/></svg></button>
+      <input id="av-zoom" type="range" min="0" max="100" value="0" title="缩放">
+      <button data-avzoom="in" class="icon-btn xs"><svg class="i"><use href="#i-zoom-in"/></svg></button>
+    </div>
+    <div class="av-main">
+      <aside id="av-list" class="av-list"></aside>
+      <div class="av-center">
+        <div id="av-wave-wrap" class="av-wave-wrap"><canvas id="av-wave"></canvas></div>
+        <div class="av-lane"><span class="lane-label">结构</span><div id="av-structure" class="lane-items"></div></div>
+        <div class="av-lane"><span class="lane-label">事件</span><div id="av-events" class="lane-items"></div></div>
+        <div class="seg" role="tablist">
+          <button data-avtab="events" class="on">声音事件</button>
+          <button data-avtab="music">音乐结构</button>
+          <button data-avtab="search">音乐搜索词</button>
+        </div>
+        <div id="av-detail" class="av-detail"></div>
+      </div>
+      <aside class="av-ai pane">
+        <div class="seg wide" role="tablist"><button data-avai="result" class="on">分析结果</button><button data-avai="marks">我的标记</button></div>
+        <div id="av-ai-body" class="pane-body"></div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ============ 画布 ============ -->
+  <section id="view-canvas" class="view cv" hidden>
+    <aside id="cv-side" class="pane cv-side">
+      <div class="cv-side-head"><span>当前视频资产</span><button id="btn-cv-collapse" class="icon-btn xs" title="收起"><svg class="i"><use href="#i-chev-left"/></svg></button></div>
+      <div id="cv-assets" class="pane-body"></div>
+    </aside>
+    <div class="cv-main">
+      <div class="cv-top">
+        <button id="btn-cv-back" class="ghost-btn"><svg class="i"><use href="#i-back"/></svg>返回工作区</button>
+        <span class="spacer"></span>
+        <button id="btn-cv-export" class="primary-btn xs"><svg class="i"><use href="#i-export"/></svg>导出画布</button>
+        <div class="cv-zoom">
+          <button id="btn-cv-zoom-out" class="icon-btn xs"><svg class="i"><use href="#i-minus"/></svg></button>
+          <span id="cv-zoom-val" class="mono">100%</span>
+          <button id="btn-cv-zoom-in" class="icon-btn xs"><svg class="i"><use href="#i-plus"/></svg></button>
+          <button id="btn-cv-fit" class="icon-btn xs" title="适应内容"><svg class="i"><use href="#i-fit"/></svg></button>
+        </div>
+      </div>
+      <div id="cv-viewport" class="cv-viewport"><div id="cv-world" class="cv-world"></div></div>
+      <div class="cv-tools">
+        <button id="btn-cv-text" class="icon-btn" title="文本 (T)"><svg class="i"><use href="#i-text"/></svg></button>
+        <button id="btn-cv-frame" class="icon-btn" title="画框 (F)"><svg class="i"><use href="#i-frame"/></svg></button>
+        <span class="sep"></span>
+        <button id="btn-cv-undo" class="icon-btn" title="撤销 (Ctrl+Z)"><svg class="i"><use href="#i-undo"/></svg></button>
+        <button id="btn-cv-redo" class="icon-btn" title="重做 (Ctrl+Shift+Z)"><svg class="i"><use href="#i-redo"/></svg></button>
+      </div>
+      <div class="cv-hints dim">滚轮移动 · Ctrl+滚轮缩放 · 空格拖动平移 / 点按预览</div>
+    </div>
+  </section>
+</main>
+
+<footer id="statusbar" class="statusbar">
+  <div id="busy-bar" class="busy-bar" hidden></div>
+  <div id="hints" class="hints">
+    <span><kbd>←</kbd><kbd>→</kbd> 逐帧</span>
+    <span><kbd>↑</kbd><kbd>↓</kbd> 剪辑点</span>
+    <span><kbd>I</kbd><kbd>O</kbd> 入/出</span>
+    <span><kbd>P</kbd> 循环</span>
+    <span><kbd>Shift</kbd>+<kbd>I</kbd>/<kbd>O</kbd> 跳转</span>
+    <span><kbd>J</kbd><kbd>K</kbd><kbd>L</kbd> 倍速</span>
+    <span><kbd>V</kbd> 选择</span>
+    <span><kbd>Ctrl</kbd>+<kbd>B</kbd> 在播放头处分割</span>
+    <span><kbd>Shift</kbd>+<kbd>L</kbd> 聚焦</span>
+    <span><kbd>Z</kbd> 画面缩放</span>
+    <span><kbd>B</kbd> 黑白</span>
+    <span><kbd>+</kbd><kbd>−</kbd> 时间线缩放</span>
+    <span><kbd>M</kbd> 标记</span>
+    <span><kbd>Shift</kbd>+<kbd>M</kbd><kbd>S</kbd> 存片/图</span>
+    <span><kbd>Shift</kbd>+<kbd>S</kbd> 导帧</span>
+    <span><kbd>Ctrl</kbd>+<kbd>E</kbd> 导出</span>
+    <span><kbd>Ctrl</kbd>+<kbd>A</kbd> 全选</span>
+    <span><kbd>Esc</kbd> 取消</span>
+  </div>
+  <div id="status-text" class="status-text">等待操作...</div>
+</footer>
+
+<div id="hover-preview" class="hover-preview" hidden><canvas></canvas><span class="mono"></span></div>
+<div id="toasts" class="toasts"></div>
+<div id="ctx-menu" class="ctx" hidden></div>
+<div id="modal-host" class="modal-host" hidden></div>
+<div id="drag-mask" class="drag-mask" hidden><div><svg class="i xl"><use href="#i-import"/></svg>松手导入视频</div></div>
+<input id="file-input" type="file" accept="video/mp4,video/quicktime,video/webm,video/x-m4v,video/x-matroska,.mp4,.mov,.m4v,.webm,.mkv" multiple hidden>
+
+<script type="module" src="./js/main.js"></script>
+</body>
+</html>

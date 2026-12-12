@@ -32,6 +32,19 @@
       "dest": "/public/admin.html"
     },
     {
+      "src": "/studio",
+      "status": 308,
+      "headers": { "Location": "/studio/" }
+    },
+    {
+      "src": "/studio/",
+      "dest": "/public/studio/index.html"
+    },
+    {
+      "src": "/studio/(.*)",
+      "dest": "/public/studio/$1"
+    },
+    {
       "src": "/(.*)",
       "dest": "/public/$1"
     }

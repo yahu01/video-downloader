@@ -1,0 +1,16 @@
+{
+  "name": "拆片 Studio · 专业拉片台",
+  "short_name": "拆片",
+  "description": "网页版专业拉片台：逐帧看片、镜头探测、AI 整片分析与分镜整理。视频只在本地处理。",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#111113",
+  "theme_color": "#161618",
+  "lang": "zh-CN",
+  "icons": [
+    { "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./icons/icon-maskable.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "./icons/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

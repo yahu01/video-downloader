@@ -19,6 +19,53 @@ import yt_dlp
 
 app = Flask(__name__, static_folder=None)
 
+# 拉片台 AI 请求转发：浏览器直连被跨域/地域策略拦截时走这里。
+# 只放行白名单里的服务商；密钥由访客浏览器每次带来，服务器不保存、不写日志
+STUDIO_AI_HOSTS = {
+    "dashscope.aliyuncs.com", "open.bigmodel.cn", "api.openai.com",
+    "generativelanguage.googleapis.com", "openrouter.ai", "api.moonshot.cn",
+    "api.deepseek.com", "api.siliconflow.cn", "api.groq.com",
+}
+STUDIO_AI_MAX_BODY = 32 * 1024 * 1024
+STUDIO_AI_HEADERS = {"content-type", "authorization", "x-goog-api-key", "accept"}
+
+
+@app.post("/api/studio/ai")
+def api_studio_ai():
+    import base64
+    data = request.get_json(silent=True) or {}
+    url = str(data.get("url") or "")
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme != "https" or parts.hostname not in STUDIO_AI_HOSTS:
+        return jsonify({"error": {"message": "这个地址不在允许转发的名单里"}}), 403
+    headers = {}
+    for k, v in (data.get("headers") or {}).items():
+        if str(k).lower() in STUDIO_AI_HEADERS and isinstance(v, str):
+            headers[str(k)] = v
+    body = None
+    if data.get("body_b64"):
+        try:
+            body = base64.b64decode(data["body_b64"], validate=True)
+        except Exception:
+            return jsonify({"error": {"message": "请求内容无法解码"}}), 400
+        if len(body) > STUDIO_AI_MAX_BODY:
+            return jsonify({"error": {"message": "请求内容过大"}}), 413
+    method = str(data.get("method") or "POST").upper()
+    if method not in ("GET", "POST"):
+        return jsonify({"error": {"message": "不支持的请求方法"}}), 400
+    if method == "GET":
+        body = None
+    req = urllib.request.Request(url, data=body, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            payload = r.read(16 * 1024 * 1024)
+            status = r.status
+    except urllib.error.HTTPError as e:
+        return Response(e.read(65536), status=e.code, mimetype="application/json")
+    except Exception as e:
+        return jsonify({"error": {"message": "转发请求失败：" + str(e)}}), 502
+    return Response(payload, status=status, mimetype="application/json")
+
 PRICE = float(os.environ.get("PRICE", "9.9"))          # 预留（Vercel 版第一期无付费）
 PRICE = round(PRICE, 2)
 
@@ -219,6 +266,10 @@ def _friendly(text, lang="zh"):
                   "This site blocks datacenter IPs (cloud edition can't parse it)", lang)
     if "not available" in t.lower() and "tiktok" in t.lower():
         return _e("TikTok 限制服务器访问该视频", "TikTok restricts server access to this video", lang)
+    # 抖音：第三方解析源（tikwm / hybrid）都没拿到 → yt-dlp 报 Fresh cookies；视频已删除/私密时也是这个表现
+    if "Fresh cookies" in t or "cookies are needed" in t.lower():
+        return _e("解析失败：该视频可能已删除或设为私密，或解析源暂时限流，请稍后重试",
+                  "Parse failed: the video may be deleted or private, or the parser is rate-limited — try again later", lang)
     base = _e("解析失败：网络异常或链接不受支持",
               "Parse failed: network error or unsupported URL", lang)
     return (base + NLCH2 + t[-200:]) if t else base

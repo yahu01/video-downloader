@@ -37,7 +37,7 @@ def api_studio_ai():
     url = str(data.get("url") or "")
     parts = urllib.parse.urlsplit(url)
     if parts.scheme != "https" or parts.hostname not in STUDIO_AI_HOSTS:
-        return jsonify({"error": {"message": "这个地址不在允许转发的名单里"}}), 403
+        return jsonify({"error": {"message": "这个地址不在允许转发的名单里（收到 url=%r, host=%r, ct=%r）" % (url[:120], parts.hostname, request.content_type)}}), 403
     headers = {}
     for k, v in (data.get("headers") or {}).items():
         if str(k).lower() in STUDIO_AI_HEADERS and isinstance(v, str):

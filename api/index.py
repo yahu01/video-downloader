@@ -1308,6 +1308,9 @@ def admin_config_set():
 @app.get("/")
 def home_page():
     """单站点入口：dl. 旧域名 302 到主域；按访客 IP 国家注入默认语言"""
+    # studio.<域名> 子域名：访问根路径直接进拉片台
+    if (request.host or "").split(":")[0].lower().startswith("studio."):
+        return redirect("/studio/", 307)
     country = (request.headers.get("x-vercel-ip-country") or "").upper()
     lang = "zh" if country == "CN" else "en"
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "index.html")

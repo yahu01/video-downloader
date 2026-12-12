@@ -33,15 +33,60 @@ STUDIO_AI_HEADERS = {"content-type", "authorization", "x-goog-api-key", "accept"
 @app.post("/api/studio/ai")
 def api_studio_ai():
     import base64
-    data = request.get_json(silent=True) or {}
+    # Vercel 运行时上 get_json 偶发拿不到 body：直接读原始字节解析
+    raw = request.get_data(cache=True)
+    try:
+        data = json.loads(raw.decode("utf-8")) if raw else {}
+    except Exception:
+        data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        data = {}
     url = str(data.get("url") or "")
     parts = urllib.parse.urlsplit(url)
     if parts.scheme != "https" or parts.hostname not in STUDIO_AI_HOSTS:
-        return jsonify({"error": {"message": "这个地址不在允许转发的名单里（收到 url=%r, host=%r, ct=%r）" % (url[:120], parts.hostname, request.content_type)}}), 403
+        return jsonify({"error": {"message": "这个地址不在允许转发的名单里"}}), 403
     headers = {}
     for k, v in (data.get("headers") or {}).items():
         if str(k).lower() in STUDIO_AI_HEADERS and isinstance(v, str):
             headers[str(k)] = v
+    # ---- 拉片台积分模式：请求不带鉴权头时视为平台积分调用，注入平台 Key 并扣积分 ----
+    byo = any(k.lower() in ("authorization", "x-goog-api-key") for k in headers)
+    uid = session.get("uid")
+    prof = _find_user(uid) if uid else None
+    if uid and not prof:
+        session.pop("uid", None)
+        uid, prof = None, None
+    if not byo:
+        cfg = (data_config().get("studio") or {})
+        pk = (cfg.get("ai_key") or "").strip()
+        if not pk:
+            return jsonify({"error": {"message": "平台 AI 尚未开放：请稍后再试，或在设置里改用你自己的 API Key",
+                                       "code": "NO_PLATFORM_KEY"}}), 501
+        if not uid:
+            return jsonify({"error": {"message": "平台 AI 需要登录后使用", "code": "LOGIN_REQUIRED"}}), 401
+        # 图片数 → 积分（1 张图 1 积分，最低 1；音频 1 次 2 积分）
+        body_str = (data.get("body_b64") or "")
+        try:
+            body_txt = base64.b64decode(body_str + "===").decode("utf-8", "ignore")
+        except Exception:
+            body_txt = body_str[:0]
+        images = len(re.findall(r'"image_url"|"inline_data"', body_txt))
+        cost = max(1, images) if images else 2
+        bal = int(prof.get("credits") or 0)
+        if bal < cost:
+            return jsonify({"error": {"message": f"积分不足：本次需要 {cost}，余额 {bal}。可在「偏好设置 › 账号」里充值",
+                                      "code": "NO_CREDITS", "need": cost, "balance": bal}}), 402
+        prof["credits"] = bal - cost
+        prof.setdefault("credit_log", []).append(
+            {"t": int(_time.time()), "delta": -cost, "balance": bal - cost, "kind": "ai", "url": url[:90]})
+        _save_user(uid, prof)
+        headers.setdefault("Authorization", "")
+        if "generativelanguage" in parts.hostname:
+            headers["x-goog-api-key"] = pk
+            headers.pop("Authorization", None)
+        else:
+            headers["Authorization"] = "Bearer " + pk
+        headers.setdefault("Content-Type", "application/json")
     body = None
     if data.get("body_b64"):
         try:
@@ -327,6 +372,50 @@ def auth_login():
 def auth_logout():
     session.pop("uid", None)
     return jsonify(ok=True)
+
+
+@app.get("/api/studio/me")
+def studio_me():
+    """拉片台登录态 + 积分余额。Google / 账号密码登录都在这里汇合"""
+    uid = session.get("uid")
+    prof = _find_user(uid) if uid else None
+    if uid and not prof:
+        session.pop("uid", None)
+        return jsonify(user=None)
+    if not prof:
+        return jsonify(user=None)
+    return jsonify(user={
+        "name": uid,
+        "provider": prof.get("provider", "local"),
+        "credits": int(prof.get("credits") or 0),
+        "credit_log": (prof.get("credit_log") or [])[-30:],
+        "email": prof.get("email") or "",
+    })
+
+
+@app.post("/api/studio/credits/grant")
+def studio_credits_grant():
+    """管理员充值：body {user, amount, note}，需要管理员会话或 ADMIN_TOKEN"""
+    d = request.get_json(silent=True) or {}
+    token = (request.headers.get("x-admin-token") or "").strip()
+    admin_ok = token and token == os.environ.get("ADMIN_TOKEN", "") and token != ""
+    if not admin_ok:
+        # 管理后台会话也允许（与 /admin 的口令体系一致）
+        admin_ok = session.get("admin")
+    target = (d.get("user") or "").strip()
+    amount = int(d.get("amount") or 0)
+    if not admin_ok or not target or not amount:
+        return jsonify(error="forbidden"), 403
+    prof = _find_user(target)
+    if not prof:
+        return jsonify(error="no such user"), 404
+    bal = int(prof.get("credits") or 0)
+    prof["credits"] = bal + amount
+    prof.setdefault("credit_log", []).append(
+        {"t": int(_time.time()), "delta": amount, "balance": bal + amount,
+         "kind": "topup", "note": (d.get("note") or "")[:60]})
+    _save_user(target, prof)
+    return jsonify(ok=True, credits=prof["credits"])
 
 
 @app.get("/api/me")

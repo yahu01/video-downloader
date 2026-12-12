@@ -8,6 +8,7 @@ import { library, openVideo, deleteVideo, closeProject } from './session.js';
 import { db, storeSizes, storageEstimate } from './db.js';
 import { applyLang } from './i18n.js';
 import { modal, toast, confirmDialog, segControl } from './ui.js';
+import { auth, openLogin, openAccount, openTopup } from './studio-auth.js';
 import { canPickDir, pickExportDir, clearExportDir } from './exporter.js';
 import { PROVIDERS, aiConfig, saveAiConfig, providersFor, testConnection, testAsr, fetchModels } from './aiprovider.js';
 import { engineInfo } from './detect.js';
@@ -153,6 +154,19 @@ function pagePlay() {
 
 function pageAI(rebuild) {
   const style = el('textarea', { rows: 3, placeholder: '例如：以商业广告导演视角，强调布光与机位' });
+  const platformHint = el('span', { class: 'dim small' });
+  const syncPlatformHint = () => {
+    const credits = (window.__studioCredits || 0);
+    platformHint.textContent = auth.user
+      ? `已登录 ${auth.user.name} · 积分余额 ${credits}（AI 分析按截图张数扣积分）`
+      : '开启后无需 API Key，但需要登录账号并有积分余额';
+  };
+  syncPlatformHint();
+  bus.on('auth:changed', () => { syncPlatformHint(); });
+  const platformSwitch = switchEl(settings.ai.platform, (v) => {
+    saveSettings({ ai: { platform: v } });
+    syncPlatformHint();
+  });
   style.value = settings.ai.style || '';
   style.addEventListener('change', () => saveSettings({ ai: { style: style.value } }));
   const checks = SHOT_COLUMNS.filter((c) => c.ai).map((c) => {
@@ -163,6 +177,13 @@ function pageAI(rebuild) {
   });
   return [
     ...providerBlock('chat', rebuild),
+    group('平台积分',
+      rowEl('使用平台积分跑 AI', platformHint, platformSwitch),
+      rowEl('积分余额与充值', 'AI 分析按截图张数扣积分（1 张图 = 1 积分）',
+        el('div', { class: 'row', style: 'justify-content:flex-end' },
+          miniBtn(auth.user ? '账号与积分' : '登录 / 注册', () => (auth.user ? openAccount() : openLogin())),
+          miniBtn('积分不足？', () => openTopup({})))),
+    ),
     group('分析',
       rowEl('AI 可填写的列', '单镜 / 批量分析时让 AI 写哪些字段；分镜表「列设置」里也能改',
         el('div', { class: 'row', style: 'flex-wrap:wrap;gap:12px;justify-content:flex-end' }, ...checks)),

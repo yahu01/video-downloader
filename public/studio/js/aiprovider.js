@@ -3,6 +3,7 @@
 // 退到同站的转发接口（app.py 的 /api/studio/ai，只放行白名单里的地址，不保存密钥）
 import { settings, saveSettings } from './settings.js';
 import { parseJSON } from './util.js';
+import { bus } from './bus.js';
 
 export const PROVIDERS = {
   qwen: {
@@ -117,7 +118,34 @@ const isGeo = (u) => {
 };
 const GEO_HINT = '（已尝试服务器代理转发仍受限：请确认代理软件在运行、且出口节点在 Gemini / OpenAI 支持的地区，如新加坡、美国、日本）';
 
+// 平台积分模式：请求经同站 /api/studio/ai 转发，鉴权头剥离，Key 由服务器注入并扣积分
+async function sendViaServer(url, headers, body, signal) {
+  const h = {};
+  for (const [k, v] of Object.entries(headers || {})) {
+    if (!/^(authorization|x-goog-api-key)$/i.test(k)) h[k] = v;
+  }
+  const bytes = body == null ? null : (typeof body === 'string' ? new TextEncoder().encode(body) : new Uint8Array(await body.arrayBuffer()));
+  const payload = { url, method: 'POST', headers: h, body_b64: bytes ? bufToB64(bytes) : '' };
+  const res = await fetch('/api/studio/ai', {
+    method: 'POST', credentials: 'same-origin', signal,
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+  });
+  if (res.status === 401) { bus.emit('auth:loginRequired'); }
+  if (res.status === 402) {
+    const d = await res.json().catch(() => null);
+    bus.emit('auth:noCredits', { need: d?.error?.need, balance: d?.error?.balance });
+  }
+  return res;
+}
+
+const platformMode = () => !!settings.ai.platform;
+
 async function send(url, headers, body, signal) {
+  if (platformMode()) {
+    const res = await sendViaServer(url, headers, body, signal);
+    if (!res.ok) throw await readError(res);
+    return res;
+  }
   if (!isGeo(url)) {
     let res;
     try {
@@ -238,8 +266,9 @@ function extractText(data, kind) {
 
 // 一轮对话。messages: [{ role: 'system' | 'user' | 'assistant', content: 字符串 | 部件数组 }]。返回模型的文字
 export async function chat({ messages, json = false, signal, config = aiConfig(), temperature = 0.4, timeout = 180 }) {
-  if (!config.key) throw Object.assign(new Error('还没有填写 API Key（偏好设置 › AI）'), { code: 'NO_KEY' });
-  if (!config.base) throw Object.assign(new Error('还没有填写接口地址（偏好设置 › AI）'), { code: 'NO_URL' });
+  const onPlatform = platformMode();
+  if (!config.key && !onPlatform) throw Object.assign(new Error('还没有填写 API Key（偏好设置 › AI，或开启平台积分）'), { code: 'NO_KEY' });
+  if (!config.base && !onPlatform) throw Object.assign(new Error('还没有填写接口地址（偏好设置 › AI）'), { code: 'NO_URL' });
   const ctl = new AbortController();
   const abort = () => ctl.abort();
   signal?.addEventListener('abort', abort);

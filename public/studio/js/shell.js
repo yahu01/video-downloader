@@ -6,6 +6,7 @@ import { $, $$, clamp, fmtTC, uid } from './util.js';
 import { db } from './db.js';
 import * as player from './player.js';
 import { importVideo, refreshLibrary } from './session.js';
+import { auth, refreshMe, openLogin, openAccount } from './studio-auth.js';
 import { acts } from './actions.js';
 import { toast, setBusy } from './ui.js';
 
@@ -199,14 +200,17 @@ export function initShell() {
   $('bn-lang').addEventListener('click', () => acts.toggleLang());
   bus.on('change:lang', () => { $('bn-lang').textContent = acts.nextLangLabel(); });
 
+  // 拉片台账号体系（后端部署时可用；纯静态托管下按钮自动隐藏）
   const account = $('bn-account');
-  fetch('/api/me', { credentials: 'same-origin' })
-    .then((r) => (r.ok ? r.json() : null))
-    .then((data) => {
-      if (!data?.user) return;
-      $('bn-account-label').textContent = data.user.name;
-      account.title = `已登录：${data.user.name}`;
-    })
-    .catch(() => { /* 静态托管下没有这个接口 */ });
-  account.addEventListener('click', () => { location.href = BRAND.account; });
+  const syncAuth = () => {
+    const u = auth.user;
+    if (!auth.available) { account.hidden = true; return; }
+    account.hidden = false;
+    $('bn-account-label').textContent = u ? `${u.name} · ${Number(u.credits || 0)} 积分` : '登录';
+    account.title = u ? `已登录：${u.name}` : '登录 / 注册';
+    account.classList.toggle('logged-out', !u);
+  };
+  refreshMe().then(syncAuth);
+  bus.on('auth:changed', syncAuth);
+  account.addEventListener('click', () => (auth.user ? openAccount() : openLogin()));
 }

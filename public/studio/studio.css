@@ -693,3 +693,23 @@ input[type="checkbox"], input[type="range"] { accent-color: var(--acc); margin: 
 .cv-tools .on { color: var(--acc); background: var(--acc-soft); }
 .cv-hintbar { position: absolute; left: 12px; bottom: 8px; font-size: 11px; color: var(--text-2); pointer-events: none; }
 .diag-block { background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--r); padding: 8px 10px; font: 12px/1.6 var(--mono); white-space: pre-wrap; user-select: text; max-height: 260px; overflow: auto; margin: 6px 0; }
+
+/* ---------- 账号与积分 ---------- */
+.auth-box { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.auth-form { display: flex; flex-direction: column; gap: 8px; }
+.auth-err { color: var(--danger); font-size: 12px; min-height: 16px; margin: 0; }
+.auth-sep { display: flex; align-items: center; gap: 10px; color: var(--text-3); font-size: 12px; margin: 4px 0; }
+.auth-sep::before, .auth-sep::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.google-btn { justify-content: center; background: var(--panel-2); }
+.google-btn:hover { background: var(--panel-3); color: var(--text); }
+#bn-account.logged-out { color: var(--acc); }
+.auth-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.credit-badge { display: inline-flex; align-items: center; gap: 5px; background: var(--acc-soft); color: var(--acc); border-radius: 12px; padding: 3px 10px; font-size: 13px; flex: none; }
+.credit-badge .i { width: 14px; height: 14px; }
+.credit-log { max-height: 220px; overflow: auto; border: 1px solid var(--line); border-radius: var(--r); padding: 6px 8px; display: flex; flex-direction: column; gap: 4px; }
+.credit-row { display: flex; gap: 10px; align-items: baseline; font-size: 12px; }
+.credit-row span:nth-child(2) { color: var(--danger); min-width: 32px; text-align: right; }
+.credit-row span.plus { color: var(--acc); }
+.credit-row b { color: var(--text); }
+.topup-box { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; display: flex; flex-direction: column; gap: 4px; }
+.topup-ways { margin: 6px 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; line-height: 1.6; }

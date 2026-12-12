@@ -22,6 +22,7 @@ export const DEFAULTS = {
     audioProvider: 'gemini', audioModel: 'gemini-2.5-flash', audioKey: '',
     asr: { provider: 'whisper', model: 'whisper-1', key: '', baseUrl: '' },
     fill: { shotSize: true, camera: true, lighting: true, content: true },
+    platform: false,              // 平台积分模式：AI 请求经服务器转发，按截图张数扣积分，无需自己的 Key
   },
   export: { resolution: 'source', perVideoDir: true },
   columns: { shotSize: true, camera: true, lighting: true, content: true, note: true },

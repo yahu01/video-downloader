@@ -26,6 +26,7 @@ import { initScopes } from './scopepanel.js';
 import { initAudioView } from './audioview.js';
 import { initCanvas } from './canvasview.js';
 import { openSettings } from './dialogs.js';
+import './studio-auth.js';
 
 applyLang();
 initShell();

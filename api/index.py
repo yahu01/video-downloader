@@ -1553,16 +1553,25 @@ def _audio_transcript(plat, audio_b64):
                                 {"inline_data": {"mime_type": "audio/mp3", "data": audio_b64}}]}],
         "generationConfig": {"temperature": 0.2, "maxOutputTokens": 8192},
     }, ensure_ascii=False).encode()
-    try:
-        status, payload = _platform_request(plat, body)
-    except urllib.error.HTTPError as e:
-        detail = ""
+    status, payload = 0, b""
+    for attempt in range(3):          # Gemini 偶发 503 高负载，自动重试
         try:
-            j = json.loads(e.read(65536).decode("utf-8", "ignore"))
-            detail = str((j.get("error") or {}).get("message") or "")[:220]
-        except Exception:
-            pass
-        raise RuntimeError(f"AI 返回 {e.code}" + ((": " + detail) if detail else "")) from e
+            status, payload = _platform_request(plat, body)
+            if 200 <= status < 300 or status not in (429, 500, 503):
+                break
+        except urllib.error.HTTPError as e:
+            detail = ""
+            try:
+                j = json.loads(e.read(65536).decode("utf-8", "ignore"))
+                detail = str((j.get("error") or {}).get("message") or "")[:220]
+            except Exception:
+                pass
+            if e.code in (429, 500, 503) and attempt < 2:
+                _time.sleep(3 + attempt * 4)
+                continue
+            raise RuntimeError(f"AI 返回 {e.code}" + ((": " + detail) if detail else "")) from e
+        if attempt < 2:
+            _time.sleep(3 + attempt * 4)
     if status < 200 or status >= 300:
         detail = ""
         try:

@@ -1553,7 +1553,16 @@ def _audio_transcript(plat, audio_b64):
                                 {"inline_data": {"mime_type": "audio/mp3", "data": audio_b64}}]}],
         "generationConfig": {"temperature": 0.2, "maxOutputTokens": 8192},
     }, ensure_ascii=False).encode()
-    status, payload = _platform_request(plat, body)
+    try:
+        status, payload = _platform_request(plat, body)
+    except urllib.error.HTTPError as e:
+        detail = ""
+        try:
+            j = json.loads(e.read(65536).decode("utf-8", "ignore"))
+            detail = str((j.get("error") or {}).get("message") or "")[:220]
+        except Exception:
+            pass
+        raise RuntimeError(f"AI 返回 {e.code}" + ((": " + detail) if detail else "")) from e
     if status < 200 or status >= 300:
         detail = ""
         try:

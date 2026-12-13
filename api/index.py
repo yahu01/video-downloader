@@ -780,7 +780,8 @@ def api_me():
     providers = []
     if (data_config().get("github") or {}).get("client_id"):
         providers.append("github")
-    if (data_config().get("google") or {}).get("client_id"):
+    g_cid = (data_config().get("google") or {}).get("client_id") or ""
+    if g_cid:
         providers.append("google")
     ad = data_config().get("ad") or {}
     if not ad.get("enabled"):
@@ -790,6 +791,7 @@ def api_me():
         paid_required=bool(_cfg_get("paid_required", False)),
         price=_cfg_get("price", 9.9),
         oauth=providers,
+        oauth_ids={"google": g_cid} if g_cid else {},
         ad=ad)
 
 
@@ -1057,6 +1059,39 @@ def google_oauth_callback():
         return back(True)
     except Exception:
         return back(False)
+
+
+@app.post("/api/auth/google/onetap")
+def google_onetap():
+    """Google 一键登录（GIS 按钮/One Tap 回传 ID Token）：tokeninfo 校验 → 首次登录即注册"""
+    d = request.get_json(silent=True) or {}
+    cred = (d.get("credential") or "").strip()
+    cid = (data_config().get("google") or {}).get("client_id") or ""
+    if not cid:
+        return jsonify(error=_e("Google 登录未配置", "Google sign-in is not configured", _lang())), 501
+    if not cred:
+        return jsonify(error="missing credential"), 400
+    try:
+        info = json.loads(urllib.request.urlopen(
+            "https://oauth2.googleapis.com/tokeninfo?id_token=" + urllib.parse.quote(cred),
+            timeout=30).read())
+    except Exception:
+        return jsonify(error=_e("Google 登录校验失败，请重试", "Google sign-in verification failed, please retry", _lang())), 401
+    try:
+        if int(info.get("exp") or 0) < int(_time.time()):
+            raise ValueError
+    except ValueError:
+        return jsonify(error=_e("登录已过期，请重试", "Session expired, please retry", _lang())), 401
+    if info.get("aud") != cid or \
+       str(info.get("iss") or "") not in ("accounts.google.com", "https://accounts.google.com"):
+        return jsonify(error=_e("Google 登录校验失败，请重试", "Google sign-in verification failed, please retry", _lang())), 401
+    email = info.get("email") or ""
+    if not email or info.get("email_verified") is False:
+        return jsonify(error=_e("该 Google 账号邮箱未验证，无法登录", "This Google account email is not verified", _lang())), 401
+    _ensure_user(email, "google", email)      # 首次登录即注册（带注册赠送积分）
+    session["uid"] = email
+    prof = _find_user(email) or {}
+    return jsonify(ok=True, user={"name": email, "paid": bool(prof.get("paid"))})
 
 
 @app.get("/oauth/github/login")

@@ -199,7 +199,8 @@ textarea{width:100%;background:var(--panel);border:1px solid var(--border);borde
       </div>
       <div id="authErr" class="autherr" style="display:none"></div>
       <button class="btn" id="btnSubmitAuth" style="width:100%;margin-top:14px">Sign in</button>
-      <div class="divider"><span data-i18n="authOr">Or continue with</span></div>
+      <div class="divider" id="authDivider"><span data-i18n="authOr">Or continue with</span></div>
+      <div id="gisBox" style="display:none;justify-content:center;margin:2px 0 6px"><div id="gisBtn"></div></div>
       <div class="social" id="oauthBtns"></div>
       <p class="agree" data-i18n="authAgree">By continuing you agree to the Terms of Service</p>
     </div>
@@ -327,9 +328,10 @@ async function api(path, body){
 let ME = null, AUTH_AFTER = null, AUTH_MODE = "login";
 
 async function refreshMe(){
-  try{ ME = await api("/api/me"); }catch{ ME = {user:null, oauth:[], paid_required:false}; }
+  try{ ME = await api("/api/me"); }catch{ ME = {user:null, oauth:[], oauth_ids:{}, paid_required:false}; }
   renderUserChip();
   renderAd();
+  if($("#authMask").classList.contains("show")) renderOauthBtns();   // 弹窗开着时同步登录方式
 }
 
 /* ---------- 广告位（后台「广告位管理」配置） ---------- */
@@ -392,10 +394,12 @@ function authErr(m){
 function renderOauthBtns(){
   const el = $("#oauthBtns");
   const provs = (ME && ME.oauth) || [];
-  const divider = el.previousElementSibling, agree = el.nextElementSibling;
-  if(!provs.length){
+  const divider = $("#authDivider"), agree = el.nextElementSibling, gisBox = $("#gisBox");
+  const hasAny = provs.length || (ME && ME.oauth_ids && ME.oauth_ids.google);
+  if(!hasAny){
     el.style.display = "none";
     if(divider) divider.style.display = "none";
+    if(gisBox) gisBox.style.display = "none";
     if(agree) agree.style.display = "none";
     return;
   }
@@ -409,6 +413,53 @@ function renderOauthBtns(){
   const names = {github:"GitHub", google:"Google"};
   el.innerHTML = provs.map(p=>'<a class="soc" href="/oauth/' + esc(p) + '/login" title="' +
     esc(names[p]||p) + '">' + (svgs[p] || esc(names[p]||p)) + '</a>').join("");
+  // Google 一键登录（GIS 官方按钮）：点一下选账号即登录，不离开页面；加载失败（如国内）自动隐藏
+  const gcid = (ME && ME.oauth_ids && ME.oauth_ids.google) || "";
+  if(gisBox && gcid){
+    gisBox.style.display = "flex";
+    loadGis(()=>{
+      try{
+        google.accounts.id.initialize({
+          client_id: gcid,
+          callback: resp => { if(resp && resp.credential) gisLogin(resp.credential); },
+          auto_select: false, cancel_on_tap_outside: true
+        });
+        const holder = document.getElementById("gisBtn");
+        if(holder && !holder.childNodes.length){
+          google.accounts.id.renderButton(holder, {type:"standard", theme:"outline", size:"large",
+            text:"continue_with", shape:"pill", logo_alignment:"center", width:316});
+        }
+      }catch(e){ gisBox.style.display = "none"; }
+    });
+  } else if(gisBox){ gisBox.style.display = "none"; }
+}
+
+let _gisCb = null;
+function loadGis(cb){
+  if(window.google && google.accounts && google.accounts.id){ cb(); return; }
+  _gisCb = cb;
+  if(document.getElementById("gisScript")) return;   // 已在加载，等 onload 回调
+  const s = document.createElement("script");
+  s.id = "gisScript";
+  s.src = "https://accounts.google.com/gsi/client";
+  s.async = true; s.defer = true;
+  s.onload = ()=>{ const f = _gisCb; _gisCb = null; if(f) f(); };
+  s.onerror = ()=>{ const b = document.getElementById("gisBox"); if(b) b.style.display = "none"; };
+  document.head.appendChild(s);
+  setTimeout(()=>{ if(!(window.google && google.accounts && google.accounts.id)){
+    const b = document.getElementById("gisBox"); if(b) b.style.display = "none";
+  } }, 9000);
+}
+async function gisLogin(credential){
+  try{
+    const j = await api("/api/auth/google/onetap", {credential});
+    ME.user = j.user;
+    closeAuth();
+    renderUserChip();
+    toast(t("oauthOk"), "ok");
+    const cb = AUTH_AFTER; AUTH_AFTER = null;
+    if(cb) cb(); else resumePendingBatch();
+  }catch(e){ authErr(e.message); }
 }
 async function submitAuth(){
   const name = $("#authUser").value.trim(), pwd = $("#authPass").value;

@@ -1517,7 +1517,7 @@ def _video_audio_b64(vurl):
     out = os.path.join(d, "out.mp3")
     req = urllib.request.Request(vurl, headers=_upstream_headers(vurl))
     total, cap = 0, 80 * 1024 * 1024
-    with urllib.request.urlopen(req, timeout=(15, 120)) as r, open(raw, "wb") as f:
+    with urllib.request.urlopen(req, timeout=120) as r, open(raw, "wb") as f:
         while True:
             chunk = r.read(262144)
             if not chunk:
@@ -1630,18 +1630,36 @@ def api_transcribe():
         except Exception:
             return jsonify(error=_e("哔哩哔哩文案提取暂时不可用，请稍后重试",
                                     "Bilibili transcript temporarily unavailable, retry later", lang)), 502
-    # 3) 抖音 / TikTok：tikwm 无水印直链 → 抽音频
+    # 3) 抖音 / TikTok：tikwm 无水印直链（限流时回退公共 hybrid 解析源）→ 抽音频
     elif DOUYIN_RE.search(url) or re.search(r"tiktok\.com", url, re.I):
         tk = _tikwm_resolve(url)
-        if not tk or not (tk.get("direct") or {}).get("hd") and not (tk.get("direct") or {}).get("sd"):
+        dd = (tk or {}).get("direct") or {}
+        vurl = dd.get("sd") or dd.get("hd") or dd.get("play") or dd.get("wm") or ""
+        title = (tk or {}).get("title") or ""
+        duration = (tk or {}).get("duration")
+        if not vurl:
+            try:   # tikwm 被限流/风控 → 公共 hybrid API 兜底
+                sess2 = _rqb.Session()
+                sess2.headers.update({"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0 Safari/537.36"})
+                d2 = sess2.get("https://lvhomeproxy2.dpdns.org/api/hybrid/video_data",
+                               params={"url": url, "minimal": True}, timeout=40).json()
+                dd2 = d2.get("data") or {}
+                v2 = dd2.get("video") or {}
+                brs = sorted(v2.get("bit_rate") or [], key=lambda x: x.get("bit_rate") or 0)
+                for b in brs:   # 最小码率的够语音识别用
+                    u2 = ((b.get("play_addr") or {}).get("url_list") or [""])[0]
+                    if u2:
+                        vurl = u2
+                        break
+                title = title or (dd2.get("desc") or "")
+                duration = duration or (int(v2.get("duration") or 0) // 1000 or None)
+            except Exception:
+                pass
+        if not vurl:
             return jsonify(error=_e("解析失败：视频可能已删除或解析源限流，请稍后重试",
                                     "Parse failed: video may be deleted or source rate-limited", lang)), 502
-        dd = tk.get("direct") or {}
-        title = tk.get("title") or ""
-        duration = tk.get("duration")
-        vurl = dd.get("sd") or dd.get("hd") or dd.get("play") or dd.get("wm") or ""
-        if not vurl:
-            return jsonify(error=_e("没有可用的视频音频源", "No accessible audio source", lang)), 404
+        if not title:
+            title = "(video)"
     else:
         return jsonify(error=_e("该站点暂不支持文案提取。支持：抖音 / TikTok / B站 / YouTube",
                                 "Transcript supports: douyin / TikTok / Bilibili / YouTube", lang)), 400

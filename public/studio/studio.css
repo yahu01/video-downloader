@@ -697,19 +697,32 @@ input[type="checkbox"], input[type="range"] { accent-color: var(--acc); margin: 
 /* ---------- 账号与积分 ---------- */
 .auth-box { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
 .auth-form { display: flex; flex-direction: column; gap: 8px; }
+.auth-form input { background: var(--bg-2); border: 1px solid var(--line); color: var(--text); border-radius: var(--r); padding: 9px 11px; font: inherit; min-width: 0; width: 100%; user-select: text; }
+.auth-form input:focus { outline: none; border-color: var(--acc); }
 .auth-err { color: var(--danger); font-size: 12px; min-height: 16px; margin: 0; }
 .auth-sep { display: flex; align-items: center; gap: 10px; color: var(--text-3); font-size: 12px; margin: 4px 0; }
 .auth-sep::before, .auth-sep::after { content: ""; flex: 1; height: 1px; background: var(--line); }
-.google-btn { justify-content: center; background: var(--panel-2); }
-.google-btn:hover { background: var(--panel-3); color: var(--text); }
+.oauth-btn { justify-content: center; gap: 8px; background: var(--panel-2); }
+.oauth-btn:hover { background: var(--panel-3); color: var(--text); }
+.oauth-btn .i { width: 16px; height: 16px; }
+.auth-gift { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; color: var(--acc); font-size: 13px; }
+.auth-gift .i { width: 15px; height: 15px; flex: none; }
+.auth-gift.small { margin: 2px 0 0; font-size: 12px; }
 #bn-account.logged-out { color: var(--acc); }
 .auth-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .credit-badge { display: inline-flex; align-items: center; gap: 5px; background: var(--acc-soft); color: var(--acc); border-radius: 12px; padding: 3px 10px; font-size: 13px; flex: none; }
 .credit-badge .i { width: 14px; height: 14px; }
 .credit-log { max-height: 220px; overflow: auto; border: 1px solid var(--line); border-radius: var(--r); padding: 6px 8px; display: flex; flex-direction: column; gap: 4px; }
 .credit-row { display: flex; gap: 10px; align-items: baseline; font-size: 12px; }
-.credit-row span:nth-child(2) { color: var(--danger); min-width: 32px; text-align: right; }
-.credit-row span.plus { color: var(--acc); }
-.credit-row b { color: var(--text); }
+.credit-row .when, .credit-row .bal { flex: none; }
+.credit-row .delta { color: var(--danger); min-width: 34px; text-align: right; flex: none; }
+.credit-row .delta.plus { color: var(--acc); }
+.credit-row .what { flex: 1; min-width: 0; color: var(--text-2); }
+.credit-row .what b { color: var(--text); font-weight: 600; }
+.topup-price { margin: 6px 0 0; font-size: 14px; }
+.topup-note { margin: 4px 0 0; line-height: 1.6; white-space: pre-line; }
+.topup-box > .dim.small { margin-top: 8px; }
+.topup-qr { width: 180px; max-width: 100%; border-radius: var(--r); border: 1px solid var(--line); margin-top: 8px; display: block; }
+.switch.disabled { opacity: 0.4; cursor: not-allowed; }
 .topup-box { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; display: flex; flex-direction: column; gap: 4px; }
 .topup-ways { margin: 6px 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; line-height: 1.6; }

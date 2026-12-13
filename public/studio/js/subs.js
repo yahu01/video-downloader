@@ -1,5 +1,5 @@
 // 智能字幕：把一段声音按停顿切成小块送去语音识别，拼成带时间戳的字幕条；可翻译成中文、手动编辑、导出 SRT。
-// 识别同样用用户自己的 API Key（见 aiprovider.js 的 transcribe）
+// 识别用自己的 API Key，或走平台积分（见 aiprovider.js 的 transcribe）
 import { S, set, bus } from './bus.js';
 import { $, el, icon, clear, fmtClock, fmtRange, uid } from './util.js';
 import * as player from './player.js';
@@ -138,15 +138,22 @@ async function transcribeRange(a, b, { signal, onProgress } = {}) {
   const count = bounds.length - 1;
   const blocks = new Array(count);
   let done = 0;
+  let fatal = null;        // 有一块失败（没积分 / 没登录 / 没 Key）就整批停：剩下的块继续识别也拼不成完整字幕
   const queue = Array.from(blocks, (_, i) => i);    // new Array 的坑：稀疏数组 map 会跳过空洞
   const worker = async () => {
-    while (queue.length && !signal?.aborted) {
+    while (queue.length && !signal?.aborted && !fatal) {
       const i = queue.shift();
       const s = bounds[i];
       const e = bounds[i + 1];
       const dur = e - s;
       const wav = audioBufferToWav(buffer, { trim: { start: s, end: e } });
-      const segs = await transcribe({ wav, duration: dur, signal });
+      let segs;
+      try {
+        segs = await transcribe({ wav, duration: dur, signal });
+      } catch (err) {
+        fatal = err;
+        return;
+      }
       // 模型给了每句的时间戳就照用；只给了整段文字（一条、铺满整块）就按标点摊开
       const timed = segs.length > 1 || (segs.length === 1 && segs[0].end > 0.05 && segs[0].end < dur - 0.25);
       const local = timed ? segs : spread(segs[0]?.text || '', dur);
@@ -156,6 +163,7 @@ async function transcribeRange(a, b, { signal, onProgress } = {}) {
     }
   };
   await Promise.all([worker(), worker(), worker()]);
+  if (fatal) throw fatal;
   if (signal?.aborted) throw abortErr();
   return tidy(blocks.flat(), b);
 }
@@ -192,9 +200,15 @@ function merge(oldCues, fresh, selection) {
 function fail(err) {
   if (err?.name === 'AbortError') return;
   console.warn(err);
-  if (err?.code === 'NO_KEY') {
-    toast('请先在「偏好设置 › 智能字幕」里填写语音识别的 API Key', 'warn', 5000);
-    openSettings('asr');
+  const code = err?.code;
+  // 没积分 / 没登录：账号模块已经弹了充值或登录引导，这里不再叠一条报错
+  if (code === 'NO_CREDITS' || code === 'LOGIN_REQUIRED') return;
+  if (code === 'NO_KEY' || code === 'NO_PLATFORM_ASR') {
+    toast(code === 'NO_PLATFORM_ASR' ? err.message : '请先在「偏好设置 › 智能字幕」里填写语音识别的 API Key', 'warn', 6000);
+    openSettings(code === 'NO_PLATFORM_ASR' ? 'ai' : 'asr');
+  } else if (code === 'NO_PLATFORM') {
+    toast(err.message, 'warn', 6000);
+    openSettings('ai');
   } else {
     toast('字幕生成失败：' + (err?.message || '未知错误'), 'err', 7000);
   }

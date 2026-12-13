@@ -6,9 +6,9 @@ import { $, el, icon, clear, fmtBytes, fmtDur, copyText } from './util.js';
 import * as player from './player.js';
 import { library, openVideo, deleteVideo, closeProject } from './session.js';
 import { db, storeSizes, storageEstimate } from './db.js';
-import { applyLang } from './i18n.js';
+import { applyLang, t } from './i18n.js';
 import { modal, toast, confirmDialog, segControl } from './ui.js';
-import { auth, openLogin, openAccount, openTopup } from './studio-auth.js';
+import { auth, credits, openLogin, openAccount } from './studio-auth.js';
 import { canPickDir, pickExportDir, clearExportDir } from './exporter.js';
 import { PROVIDERS, aiConfig, saveAiConfig, providersFor, testConnection, testAsr, fetchModels } from './aiprovider.js';
 import { engineInfo } from './detect.js';
@@ -17,13 +17,15 @@ import { applyLayout } from './shell.js';
 // ---- 小零件 ----
 const switchEl = (on, onChange) => {
   const node = el('div', { class: 'switch' + (on ? ' on' : ''), role: 'switch', 'aria-checked': String(!!on), tabindex: '0' });
-  const flip = () => { node.classList.toggle('on'); onChange(node.classList.contains('on')); };
+  const flip = () => { if (node.classList.contains('disabled')) return; node.classList.toggle('on'); onChange(node.classList.contains('on')); };
   node.addEventListener('click', flip);
   node.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(); } });
   return node;
 };
+// hint 可以是文字，也可以是现成的节点（需要随后动态更新的提示文字）
 const rowEl = (label, hint, control) => el('div', { class: 'set-row' },
-  el('div', { class: 'lbl' }, label, hint ? el('small', { text: hint }) : null), control);
+  el('div', { class: 'lbl' }, label,
+    hint == null || hint === false ? null : hint instanceof Node ? hint : el('small', { text: hint })), control);
 const group = (title, ...rows) => el('div', { class: 'set-group' }, title ? el('h3', { text: title }) : null, ...rows);
 
 function selectEl(options, value, onChange) {
@@ -152,21 +154,38 @@ function pagePlay() {
   ];
 }
 
+// 账号 / 积分状态变化时，刷新设置页里「平台积分」那一行的文字（只登记一次监听，指向当前打开的那一页）
+let syncAccountRow = () => {};
+bus.on('auth:changed', () => syncAccountRow());
+bus.on('auth:credits', () => syncAccountRow());
+// 其它模块通过事件总线打开偏好设置（账号弹窗里的「改用我的 API Key」等）
+bus.on('openSettings', (tab) => openSettings(tab));
+
 function pageAI(rebuild) {
   const style = el('textarea', { rows: 3, placeholder: '例如：以商业广告导演视角，强调布光与机位' });
-  const platformHint = el('span', { class: 'dim small' });
-  const syncPlatformHint = () => {
-    const credits = (window.__studioCredits || 0);
-    platformHint.textContent = auth.user
-      ? `已登录 ${auth.user.name} · 积分余额 ${credits}（AI 分析按截图张数扣积分）`
-      : '开启后无需 API Key，但需要登录账号并有积分余额';
+  const plat = auth.caps?.platform || { enabled: false };
+  // 平台积分 = 原站的「CutGo AI」：后台配好平台 Key 才出现；没配就不给这个入口，免得点开一堆报错
+  const showPlatform = plat.enabled || settings.ai.platform;
+  const accountHint = el('small', { class: 'dim' });
+  const platformHint = el('small', { class: 'dim' });
+  const sync = () => {
+    accountHint.textContent = auth.user
+      ? `${t('已登录')} ${auth.user.name} · ${t('积分余额')} ${credits()}`
+      : t('登录后可用；新账号有赠送积分');
+    platformHint.textContent = plat.enabled
+      ? t('无需 API Key，按截图张数扣积分（每张 1 积分）；提交时预扣，失败原额返还')
+      : t('平台积分服务还没开放：请先用下面自己的 API Key');
   };
-  syncPlatformHint();
-  bus.on('auth:changed', () => { syncPlatformHint(); });
+  sync();
+  syncAccountRow = sync;
   const platformSwitch = switchEl(settings.ai.platform, (v) => {
+    if (v && !plat.enabled) return;          // 平台没开放时不允许打开
     saveSettings({ ai: { platform: v } });
-    syncPlatformHint();
+    sync();
+    rebuild?.();                             // 重新渲染：开关下面的「自己的 API Key」部分随之提示是否在使用
+    if (v && !auth.user && auth.available) openLogin();
   });
+  if (!plat.enabled && !settings.ai.platform) platformSwitch.classList.add('disabled');
   style.value = settings.ai.style || '';
   style.addEventListener('change', () => saveSettings({ ai: { style: style.value } }));
   const checks = SHOT_COLUMNS.filter((c) => c.ai).map((c) => {
@@ -176,14 +195,16 @@ function pageAI(rebuild) {
     return el('label', { class: 'check' }, chk, c.label);
   });
   return [
-    ...providerBlock('chat', rebuild),
-    group('平台积分',
-      rowEl('使用平台积分跑 AI', platformHint, platformSwitch),
-      rowEl('积分余额与充值', 'AI 分析按截图张数扣积分（1 张图 = 1 积分）',
+    ...(showPlatform ? [group(t('平台积分'),
+      rowEl(t('使用平台积分跑 AI'), platformHint, platformSwitch),
+      rowEl(t('账号与积分'), accountHint,
         el('div', { class: 'row', style: 'justify-content:flex-end' },
-          miniBtn(auth.user ? '账号与积分' : '登录 / 注册', () => (auth.user ? openAccount() : openLogin())),
-          miniBtn('积分不足？', () => openTopup({})))),
-    ),
+          miniBtn(t(auth.user ? '账号与积分' : '登录 / 注册'), () => (auth.user ? openAccount() : openLogin())))),
+    )] : []),
+    ...(settings.ai.platform && plat.enabled
+      ? [el('p', { class: 'hint', style: 'margin:-4px 2px 12px' }, t('已开启平台积分：下面的服务商设置暂不使用。'))]
+      : []),
+    ...providerBlock('chat', rebuild),
     group('分析',
       rowEl('AI 可填写的列', '单镜 / 批量分析时让 AI 写哪些字段；分镜表「列设置」里也能改',
         el('div', { class: 'row', style: 'flex-wrap:wrap;gap:12px;justify-content:flex-end' }, ...checks)),

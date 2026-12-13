@@ -6,7 +6,8 @@ import { $, $$, clamp, fmtTC, uid } from './util.js';
 import { db } from './db.js';
 import * as player from './player.js';
 import { importVideo, refreshLibrary } from './session.js';
-import { auth, refreshMe, openLogin, openAccount } from './studio-auth.js';
+import { auth, initAuth, openLogin, openAccount, creditText } from './studio-auth.js';
+import { t } from './i18n.js';
 import { acts } from './actions.js';
 import { toast, setBusy } from './ui.js';
 
@@ -206,11 +207,13 @@ export function initShell() {
     const u = auth.user;
     if (!auth.available) { account.hidden = true; return; }
     account.hidden = false;
-    $('bn-account-label').textContent = u ? `${u.name} · ${Number(u.credits || 0)} 积分` : '登录';
-    account.title = u ? `已登录：${u.name}` : '登录 / 注册';
+    $('bn-account-label').textContent = u ? `${u.name} · ${creditText(Number(u.credits) || 0)}` : t('登录');
+    account.title = u ? `${t('已登录')}：${u.name}` : t('登录 / 注册');
     account.classList.toggle('logged-out', !u);
   };
-  refreshMe().then(syncAuth);
+  initAuth().then(syncAuth);
   bus.on('auth:changed', syncAuth);
+  bus.on('auth:credits', syncAuth);       // 每次扣费 / 返还后顶栏余额立刻更新
+  bus.on('change:lang', syncAuth);
   account.addEventListener('click', () => (auth.user ? openAccount() : openLogin()));
 }

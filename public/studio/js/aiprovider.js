@@ -1,9 +1,12 @@
 // AI 接入层：把各家接口统一成 chat()（文字 + 画面 / 声音）和 transcribe()（语音转文字）。
-// 密钥只保存在本机浏览器里，由浏览器直接发给服务商；直连被跨域策略拦截时，
-// 退到同站的转发接口（app.py 的 /api/studio/ai，只放行白名单里的地址，不保存密钥）
+// 两种用法：
+//   ① 自带 Key：密钥只保存在本机浏览器里，由浏览器直接发给服务商；直连被跨域策略拦截时，
+//      退到同站的转发接口（/api/studio/ai，只放行白名单里的地址，不保存密钥）
+//   ② 平台积分：不需要 Key，请求经 /api/studio/ai 由服务器转给平台 AI，按截图张数扣积分
 import { settings, saveSettings } from './settings.js';
 import { parseJSON } from './util.js';
 import { bus } from './bus.js';
+import { auth, refreshMe, setCredits } from './studio-auth.js';
 
 export const PROVIDERS = {
   qwen: {
@@ -98,16 +101,21 @@ function bufToB64(buf) {
 const blobToB64 = async (blob) => bufToB64(await blob.arrayBuffer());
 const blobDataURL = async (blob) => 'data:' + (blob.type || 'image/jpeg') + ';base64,' + (await blobToB64(blob));
 
+// 平台积分通道自己的错误码：界面按 code 处理，不再套用「API Key 不正确」之类的提示
+const PLATFORM_CODES = new Set(['LOGIN_REQUIRED', 'NO_CREDITS', 'NO_PLATFORM_KEY', 'NO_PLATFORM_ASR', 'PLATFORM_CHANGED', 'UPSTREAM', 'CREDIT_UNAVAILABLE']);
+
 async function readError(res) {
   let text = '';
   try { text = await res.text(); } catch { /* ignore */ }
   let msg = text.slice(0, 400);
+  let code = '';
   try {
     const j = JSON.parse(text);
     msg = j.error?.message || (typeof j.error === 'string' ? j.error : '') || j.message || j.error?.error?.message || msg;
+    code = j.error?.code || '';
   } catch { /* 不是 JSON：保留原文 */ }
-  const hint = { 401: '（API Key 不正确，或没有这个模型的权限）', 403: '（API Key 没有访问权限）', 404: '（接口地址或模型名不对）', 429: '（请求太频繁，或额度已用完）' }[res.status] || '';
-  return Object.assign(new Error(`${res.status} ${msg}${hint}`), { status: res.status });
+  const hint = PLATFORM_CODES.has(code) ? '' : { 401: '（API Key 不正确，或没有这个模型的权限）', 403: '（API Key 没有访问权限）', 404: '（接口地址或模型名不对）', 429: '（请求太频繁，或额度已用完）' }[res.status] || '';
+  return Object.assign(new Error(`${res.status} ${msg}${hint}`), { status: res.status, code });
 }
 
 // 直连；网络层失败（跨域被拦、断网）再试同站转发
@@ -118,27 +126,33 @@ const isGeo = (u) => {
 };
 const GEO_HINT = '（已尝试服务器代理转发仍受限：请确认代理软件在运行、且出口节点在 Gemini / OpenAI 支持的地区，如新加坡、美国、日本）';
 
-// 平台积分模式：请求经同站 /api/studio/ai 转发，鉴权头剥离，Key 由服务器注入并扣积分
+// 平台积分模式：请求经同站 /api/studio/ai 转发，不带任何 Key，由服务器注入平台 Key 并扣积分。
+// 服务器每次扣费 / 返还都在响应头里带回最新余额
 async function sendViaServer(url, headers, body, signal) {
   const h = {};
   for (const [k, v] of Object.entries(headers || {})) {
     if (!/^(authorization|x-goog-api-key)$/i.test(k)) h[k] = v;
   }
   const bytes = body == null ? null : (typeof body === 'string' ? new TextEncoder().encode(body) : new Uint8Array(await body.arrayBuffer()));
-  const payload = { url, method: 'POST', headers: h, body_b64: bytes ? bufToB64(bytes) : '' };
+  const payload = { url, method: 'POST', headers: h, body_b64: bytes ? bufToB64(bytes) : '', platform: true };
   const res = await fetch('/api/studio/ai', {
     method: 'POST', credentials: 'same-origin', signal,
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
   });
+  if (res.headers.has('X-Studio-Credits')) setCredits(Number(res.headers.get('X-Studio-Credits')));
   if (res.status === 401) { bus.emit('auth:loginRequired'); }
   if (res.status === 402) {
-    const d = await res.json().catch(() => null);
+    // 用 clone 读：响应体还要留给 readError 解析出错误码（批量任务靠它知道该停）
+    const d = await res.clone().json().catch(() => null);
     bus.emit('auth:noCredits', { need: d?.error?.need, balance: d?.error?.balance });
   }
   return res;
 }
 
-const platformMode = () => !!settings.ai.platform;
+export const platformMode = () => !!settings.ai.platform;
+// 平台积分当前是否可用（后台配好了平台 Key 才算）；返回下发给前端的平台信息 {enabled, kind, model, asr}
+export const platformInfo = () => (platformMode() ? auth.caps?.platform : null);
+export const noPlatform = () => Object.assign(new Error('平台积分服务还没开放：请在「偏好设置 › AI」里改用自己的 API Key'), { code: 'NO_PLATFORM' });
 
 async function send(url, headers, body, signal) {
   if (platformMode()) {
@@ -264,11 +278,34 @@ function extractText(data, kind) {
   return text;
 }
 
+// 遇到这些错误，继续跑剩下的镜头 / 字幕块也没有意义（没 Key、没积分、没登录、断网）：整批一起停
+export const FATAL_CODES = new Set(['NO_KEY', 'NO_URL', 'NETWORK', 'NO_CREDITS', 'LOGIN_REQUIRED', 'NO_PLATFORM', 'NO_PLATFORM_ASR', 'CREDIT_UNAVAILABLE']);
+
 // 一轮对话。messages: [{ role: 'system' | 'user' | 'assistant', content: 字符串 | 部件数组 }]。返回模型的文字
-export async function chat({ messages, json = false, signal, config = aiConfig(), temperature = 0.4, timeout = 180 }) {
-  const onPlatform = platformMode();
+// forceOwn = true：即使开着平台积分，也用调用方传入的 config（设置页里「测试」自己的 Key 用）
+export async function chat(args) {
+  const { messages, json = false, signal, config = aiConfig(), temperature = 0.4, timeout = 180, forceOwn = false } = args;
+  const onPlatform = platformMode() && !forceOwn;
+  const plat = onPlatform ? platformInfo() : null;
+  if (onPlatform && !plat?.enabled) throw noPlatform();
   if (!config.key && !onPlatform) throw Object.assign(new Error('还没有填写 API Key（偏好设置 › AI，或开启平台积分）'), { code: 'NO_KEY' });
   if (!config.base && !onPlatform) throw Object.assign(new Error('还没有填写接口地址（偏好设置 › AI）'), { code: 'NO_URL' });
+  // 平台积分：服务商和模型由服务器决定，这里只按平台的接口类型拼请求体
+  const use = onPlatform ? { ...config, kind: plat.kind, model: plat.model, base: 'https://platform.local' } : config;
+  try {
+    return await chatOnce({ messages, json, signal, config: use, temperature, timeout });
+  } catch (err) {
+    // 平台刚换了服务商 / 模型：刷新平台信息后按新配置重试一次（这次请求没有扣积分）
+    if (err?.code === 'PLATFORM_CHANGED' && !args.retried) {
+      await refreshMe();
+      if (!platformInfo()?.enabled) throw noPlatform();
+      return chat({ ...args, retried: true });
+    }
+    throw err;
+  }
+}
+
+async function chatOnce({ messages, json, signal, config, temperature, timeout }) {
   const ctl = new AbortController();
   const abort = () => ctl.abort();
   signal?.addEventListener('abort', abort);
@@ -319,8 +356,9 @@ export async function chatJSON(args) {
   return data;
 }
 
+// 试一下某套自己的配置能不能用（不走平台积分）
 export async function testConnection(config) {
-  const text = await chat({ config, temperature: 0, messages: [{ role: 'user', content: '请只回复四个字：连接成功' }] });
+  const text = await chat({ config, temperature: 0, forceOwn: true, messages: [{ role: 'user', content: '请只回复四个字：连接成功' }] });
   return text.trim().slice(0, 60);
 }
 
@@ -351,26 +389,43 @@ export async function testAsr(config = aiConfig('asr')) {
   wstr(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
   v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
   wstr(36, 'data'); v.setUint32(40, frames * 2, true);
-  await transcribe({ wav: new Blob([wav], { type: 'audio/wav' }), duration: frames / sr, config });
+  await transcribe({ wav: new Blob([wav], { type: 'audio/wav' }), duration: frames / sr, config, forceOwn: true });
   return '连接成功';
 }
 
 // 把一段 WAV（16kHz 单声道）转成分句。返回 [{ start, end, text }]，时间是相对这段音频的秒数
-export async function transcribe({ wav, duration, signal, config = aiConfig('asr') }) {
-  if (!config.key) throw Object.assign(new Error('还没有填写语音识别的 API Key（偏好设置 › 智能字幕）'), { code: 'NO_KEY' });
-  if (config.kind === 'whisper' || config.family === 'lmstudio') {
-    const headers = { Authorization: 'Bearer ' + config.key };
+export async function transcribe({ wav, duration, signal, config = aiConfig('asr'), forceOwn = false }) {
+  const onPlatform = platformMode() && !forceOwn;
+  const plat = onPlatform ? platformInfo() : null;
+  if (onPlatform && !plat?.enabled) throw noPlatform();
+  if (!config.key && !onPlatform) throw Object.assign(new Error('还没有填写语音识别的 API Key（偏好设置 › 智能字幕）'), { code: 'NO_KEY' });
+  if (onPlatform && !plat.asr) {
+    // 平台没有单独配语音识别接口：Gemini 能直接听音频，交给平台的对话接口；别家不支持
+    if (plat.kind !== 'gemini') {
+      throw Object.assign(new Error('平台积分暂不支持语音识别：请在「偏好设置 › 智能字幕」里填自己的 API Key'), { code: 'NO_PLATFORM_ASR' });
+    }
+    const spoken = await chatJSON({
+      signal, temperature: 0,
+      messages: [{ role: 'system', content: ASR_PROMPT }, { role: 'user', content: [{ type: 'audio', data: wav, mime: 'audio/wav' }] }],
+    });
+    const heard = Array.isArray(spoken) ? spoken : spoken.segments;
+    return Array.isArray(heard) ? toCues(heard) : [];
+  }
+  if (config.kind === 'whisper' || config.family === 'lmstudio' || onPlatform) {
+    // 平台积分下这个地址只是占位：服务器一律转发到平台自己的语音识别接口
+    const endpoint = (onPlatform ? 'https://platform.local/v1' : config.base) + '/audio/transcriptions';
+    const headers = { Authorization: 'Bearer ' + (onPlatform ? 'platform' : config.key) };
     const form = multipart({ model: config.model, response_format: 'verbose_json' }, wav, 'audio.wav');
     let data;
     try {
       headers['Content-Type'] = form.type;
-      data = await (await send(`${config.base}/audio/transcriptions`, headers, form.body, signal)).json();
+      data = await (await send(endpoint, headers, form.body, signal)).json();
     } catch (err) {
       // 个别模型不支持 verbose_json：退到只要文字，时间后面再按句长推
       if (err.status !== 400 && err.status !== 422) throw err;
       const plain = multipart({ model: config.model, response_format: 'json' }, wav, 'audio.wav');
       headers['Content-Type'] = plain.type;
-      data = await (await send(`${config.base}/audio/transcriptions`, headers, plain.body, signal)).json();
+      data = await (await send(endpoint, headers, plain.body, signal)).json();
     }
     const segs = Array.isArray(data.segments) ? data.segments : null;
     if (segs && segs.length) {
@@ -385,9 +440,10 @@ export async function transcribe({ wav, duration, signal, config = aiConfig('asr
     messages: [{ role: 'system', content: ASR_PROMPT }, { role: 'user', content: [{ type: 'audio', data: wav, mime: 'audio/wav' }] }],
   });
   const list = Array.isArray(data) ? data : data.segments;
-  if (!Array.isArray(list)) return [];
-  return list
-    .map((s) => ({ start: Number(s.start) || 0, end: Number(s.end) || 0, text: String(s.text || '').trim() }))
-    .filter((c) => c.text)
-    .sort((a, b) => a.start - b.start);
+  return Array.isArray(list) ? toCues(list) : [];
 }
+
+const toCues = (list) => list
+  .map((s) => ({ start: Number(s.start) || 0, end: Number(s.end) || 0, text: String(s.text || '').trim() }))
+  .filter((c) => c.text)
+  .sort((a, b) => a.start - b.start);

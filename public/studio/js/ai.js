@@ -9,7 +9,8 @@ import {
 import * as player from './player.js';
 import { shotsOf, shotByKey, shotMeta, updateShotField, removeCut, touch } from './project.js';
 import { renderCollage } from './collage.js';
-import { aiConfig, chat, chatJSON } from './aiprovider.js';
+import { aiConfig, chat, chatJSON, FATAL_CODES } from './aiprovider.js';
+import { credits } from './studio-auth.js';
 import { toast, confirmDialog } from './ui.js';
 import { saveSettings } from './settings.js';
 import { openSettings } from './dialogs.js';
@@ -85,15 +86,17 @@ export async function analyzeShot(shot, { force = false, signal } = {}) {
 export async function analyzeBatch({ force = false, signal, onProgress } = {}) {
   const todo = shotsOf().filter((s) => force || !shotMeta(s.key)?.aiDone);
   const queue = [...todo];
+  const before = credits();
   let done = 0;
   let failed = 0;
+  let fatal = null;       // 致命错误（没积分 / 没登录 / 没 Key）：记下来，所有 worker 一起停
   const worker = async () => {
-    while (queue.length && !signal?.aborted) {
+    while (queue.length && !signal?.aborted && !fatal) {
       const shot = queue.shift();
       try {
         await analyzeShot(shot, { force, signal });
       } catch (err) {
-        if (err.name === 'AbortError' || err.code === 'NO_KEY' || err.code === 'NETWORK') throw err;
+        if (err.name === 'AbortError' || FATAL_CODES.has(err.code)) { fatal = err; return; }
         failed++;
         console.warn('镜头分析失败', shot.index, err);
       }
@@ -102,7 +105,10 @@ export async function analyzeBatch({ force = false, signal, onProgress } = {}) {
     }
   };
   await Promise.all([worker(), worker(), worker()]);
-  return { total: todo.length, failed };
+  if (fatal) throw fatal;
+  // 平台积分模式下，报一下这一批实际花了多少积分
+  const spent = settings.ai.platform ? Math.max(0, before - credits()) : 0;
+  return { total: todo.length, failed, spent };
 }
 
 // ---- 整片分析 ----
@@ -254,12 +260,15 @@ function setProgress(id, ratio, text) {
 function fail(err) {
   if (err?.name === 'AbortError') return;
   console.warn(err);
-  if (err?.code === 'NO_KEY' || err?.code === 'NO_URL') {
-    toast('请先在「偏好设置 › AI」里填写 API Key', 'warn', 5000);
+  const code = err?.code;
+  // 没积分 / 没登录：账号模块已经弹了充值或登录引导，这里不再叠一条报错
+  if (code === 'NO_CREDITS' || code === 'LOGIN_REQUIRED') return;
+  if (code === 'NO_KEY' || code === 'NO_URL' || code === 'NO_PLATFORM') {
+    toast(code === 'NO_PLATFORM' ? err.message : '请先在「偏好设置 › AI」里填写 API Key', 'warn', 6000);
     openSettings('ai');
-  } else {
-    toast('AI 分析失败：' + (err?.message || '未知错误'), 'err', 7000);
+    return;
   }
+  toast('AI 分析失败：' + (err?.message || '未知错误'), 'err', 7000);
 }
 
 function begin() {
@@ -408,7 +417,7 @@ async function runBatch() {
     });
     if (!ctl.signal.aborted) {
       if (!res.total) toast('所有镜头都已分析过');
-      else toast(`批量分析完成：${res.total - res.failed} 个成功${res.failed ? `，${res.failed} 个失败` : ''}`, res.failed ? 'warn' : 'ok', 5000);
+      else toast(`批量分析完成：${res.total - res.failed} 个成功${res.failed ? `，${res.failed} 个失败` : ''}${res.spent ? `，消耗 ${res.spent} 积分` : ''}`, res.failed ? 'warn' : 'ok', 5000);
     }
   } catch (err) {
     fail(err);

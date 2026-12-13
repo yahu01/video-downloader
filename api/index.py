@@ -19,8 +19,11 @@ import yt_dlp
 
 app = Flask(__name__, static_folder=None)
 
-# 拉片台 AI 请求转发：浏览器直连被跨域/地域策略拦截时走这里。
-# 只放行白名单里的服务商；密钥由访客浏览器每次带来，服务器不保存、不写日志
+# 拉片台 AI 请求转发。两种用法共用这一个入口：
+#   ① 自带 Key（BYO）：浏览器直连被跨域/地域策略拦截时走这里，只放行白名单里的服务商，
+#      密钥由访客浏览器每次带来，服务器不保存、不写日志；
+#   ② 平台积分：访客没有 Key（或选了用积分），由服务器决定服务商与模型、注入平台 Key，
+#      提交时预扣积分，失败原额返还（见 _studio_platform_relay）
 STUDIO_AI_HOSTS = {
     "dashscope.aliyuncs.com", "open.bigmodel.cn", "api.openai.com",
     "generativelanguage.googleapis.com", "openrouter.ai", "api.moonshot.cn",
@@ -28,11 +31,223 @@ STUDIO_AI_HOSTS = {
 }
 STUDIO_AI_MAX_BODY = 32 * 1024 * 1024
 STUDIO_AI_HEADERS = {"content-type", "authorization", "x-goog-api-key", "accept"}
+import base64
+
+
+def _err(message, code, status, **extra):
+    resp = jsonify({"error": dict({"message": message, "code": code}, **extra)})
+    resp.status_code = status
+    return resp
+
+
+def _count_media(obj):
+    """按请求结构数图片 / 音频部件：对话请求里每个图片部件、音频部件各计 1 次"""
+    images = audios = 0
+    stack = [obj]
+    while stack:
+        x = stack.pop()
+        if isinstance(x, list):
+            stack.extend(x)
+        elif isinstance(x, dict):
+            inline = x.get("inline_data")
+            if isinstance(inline, dict):
+                if str(inline.get("mime_type") or "").lower().startswith("audio"):
+                    audios += 1
+                else:
+                    images += 1
+                continue
+            kind = str(x.get("type") or "")
+            if "image_url" in x or kind == "image":
+                images += 1
+            elif "input_audio" in x or kind == "audio":
+                audios += 1
+            stack.extend(v for v in x.values() if isinstance(v, (dict, list)))
+    return images, audios
+
+
+def _usable(payload, kind):
+    """上游 2xx 但没给出任何文字（被安全策略拦截、空结果）时不算一次有效分析，不扣积分"""
+    try:
+        d = json.loads(payload.decode("utf-8"))
+    except Exception:
+        return False
+    if not isinstance(d, dict):
+        return False
+    try:
+        if kind == "gemini":
+            parts = ((d.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
+            return any(str(p.get("text") or "").strip() for p in parts if isinstance(p, dict))
+        if kind == "asr":
+            return bool(str(d.get("text") or "").strip()) or bool(d.get("segments"))
+        c = ((d.get("choices") or [{}])[0].get("message") or {}).get("content")
+        if isinstance(c, str):
+            return bool(c.strip())
+        if isinstance(c, list):
+            return any(str(p.get("text") or "").strip() for p in c if isinstance(p, dict))
+        return False
+    except Exception:
+        return False
+
+
+def _studio_platform():
+    """平台 AI 的完整可用配置（含密钥，仅服务器内部用）；没配好返回 None"""
+    c = _studio_cfg()
+    key = str(c.get("ai_key") or "").strip()
+    kind = str(c.get("kind") or "gemini").strip().lower()
+    if kind not in ("gemini", "openai"):
+        kind = "openai"
+    base = str(c.get("base_url") or "").strip().rstrip("/")
+    model = str(c.get("model") or "").strip()
+    if not (key and base.startswith("https://") and model):
+        return None
+    try:
+        timeout = min(240, max(10, int(float(c.get("timeout") or 150))))
+    except (TypeError, ValueError):
+        timeout = 150
+    return {"key": key, "kind": kind, "base": base, "model": model, "timeout": timeout}
+
+
+def _platform_request(plat, body):
+    """向平台 AI 发一次对话请求，返回 (status, 响应字节)。网络错误抛异常"""
+    if plat["kind"] == "gemini":
+        url = plat["base"] + "/models/" + urllib.parse.quote(plat["model"], safe="") + ":generateContent"
+        headers = {"x-goog-api-key": plat["key"], "Content-Type": "application/json"}
+    else:
+        url = plat["base"] + "/chat/completions"
+        headers = {"Authorization": "Bearer " + plat["key"], "Content-Type": "application/json"}
+    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=plat["timeout"]) as r:
+        return r.status, r.read(16 * 1024 * 1024)
+
+
+def _studio_refund(uid, rid, cost, why):
+    """把预扣的积分原额返还，并在流水里记一笔。返回返还后的余额；写失败返回 None"""
+    def undo(p):
+        reserved = p.get("reserved") or {}
+        if rid not in reserved:
+            return int(p.get("credits") or 0)
+        del reserved[rid]
+        bal = int(p.get("credits") or 0) + cost
+        p["credits"] = bal
+        _credit_log(p, cost, "refund", why, bal)
+        return bal
+
+    try:
+        return _mutate_user(uid, undo)
+    except Exception:
+        print(f"STUDIO REFUND FAILED user={uid} rid={rid} cost={cost} why={why}", flush=True)
+        return None
+
+
+def _studio_platform_relay(headers, body):
+    plat = _studio_platform()
+    if not plat:
+        return _err("平台 AI 还没开放：可以在「偏好设置 › AI」里改用自己的 API Key", "NO_PLATFORM_KEY", 501)
+    uid = session.get("uid")
+    prof = _find_user(uid) if uid else None
+    if uid and not prof:
+        session.pop("uid", None)
+        uid = prof = None
+    if not prof:
+        return _err("平台 AI 需要登录后使用", "LOGIN_REQUIRED", 401)
+    if not body:
+        return _err("请求内容为空", "BAD_BODY", 400)
+
+    ctype = ""
+    for k, v in headers.items():
+        if k.lower() == "content-type":
+            ctype = str(v).lower()
+    up_headers, url = {}, ""
+    if ctype.startswith("multipart/form-data"):
+        # 语音识别（whisper 兼容接口）：文件原样转发，模型名以平台配置为准
+        c = _studio_cfg()
+        asr_base = str(c.get("asr_base_url") or "").strip().rstrip("/")
+        if not asr_base.startswith("https://"):
+            return _err("平台的语音识别还没开放：可以在「偏好设置 › 智能字幕」里填自己的 API Key",
+                        "NO_PLATFORM_ASR", 501)
+        model = str(c.get("asr_model") or "").strip()
+        if model:
+            body = re.sub(rb'(name="model"\r\n\r\n)[^\r\n]*',
+                          lambda m: m.group(1) + model.encode(), body, count=1)
+        url = asr_base + "/audio/transcriptions"
+        up_headers = {"Authorization": "Bearer " + (str(c.get("asr_key") or "").strip() or plat["key"]),
+                      "Content-Type": ctype}
+        kind, cost, note = "asr", 1, "语音识别"
+    else:
+        try:
+            obj = json.loads(body.decode("utf-8"))
+        except Exception:
+            return _err("请求内容不是合法的 JSON", "BAD_BODY", 400)
+        # 请求体的格式必须与平台当前的服务商类型一致（前端按 /api/studio/me 下发的类型拼请求）
+        if not isinstance(obj, dict) or not isinstance(obj.get("contents" if plat["kind"] == "gemini" else "messages"), list):
+            return _err("平台 AI 配置已更新，请重试", "PLATFORM_CHANGED", 409)
+        images, audios = _count_media(obj)
+        cost = images + audios or 1            # 每张图 / 每段音频 1 积分；纯文字问答 1 积分
+        note = (f"{images} 张图" if images else "") + (" · " if images and audios else "") + (f"{audios} 段音频" if audios else "")
+        note = note or "文字问答"
+        if plat["kind"] == "openai":
+            obj["model"] = plat["model"]        # 模型以平台配置为准，访客改不了
+            body = json.dumps(obj, ensure_ascii=False).encode()
+        kind = plat["kind"]
+
+    # ---- 预扣（提交时扣，失败原额返还）----
+    rid = _secrets.token_hex(8)
+
+    def reserve(p):
+        bal = int(p.get("credits") or 0)
+        if bal < cost:
+            raise CreditShort(cost, bal)
+        p["credits"] = bal - cost
+        p.setdefault("reserved", {})[rid] = {"cost": cost, "t": _time.time()}
+        _credit_log(p, -cost, "ai", note, bal - cost)
+        return bal - cost
+
+    try:
+        balance = _mutate_user(uid, reserve)
+    except CreditShort as e:
+        return _err(f"积分不足：本次需要 {e.need}，余额 {e.balance}", "NO_CREDITS", 402,
+                    need=e.need, balance=e.balance)
+    except Exception as e:
+        print(f"STUDIO RESERVE FAILED user={uid}: {e}", flush=True)
+        return _err("积分服务暂时不可用，请稍后重试（本次未扣积分）", "CREDIT_UNAVAILABLE", 503)
+    if balance is None:
+        session.pop("uid", None)
+        return _err("平台 AI 需要登录后使用", "LOGIN_REQUIRED", 401)
+
+    # ---- 调上游；任何失败都把预扣的积分还回去 ----
+    try:
+        if kind == "asr":
+            req = urllib.request.Request(url, data=body, headers=up_headers, method="POST")
+            with urllib.request.urlopen(req, timeout=plat["timeout"]) as r:
+                status, payload = r.status, r.read(16 * 1024 * 1024)
+        else:
+            status, payload = _platform_request(plat, body)
+    except urllib.error.HTTPError as e:
+        detail = ""
+        try:
+            j = json.loads((e.read(65536) or b"{}").decode("utf-8"))
+            detail = str(j.get("error", {}).get("message", "") if isinstance(j.get("error"), dict) else (j.get("message") or ""))
+        except Exception:
+            pass
+        why = f"AI 服务返回 {e.code}"
+        resp = _err(why + (f"：{detail[:160]}" if detail else "") + "（积分已返还）", "UPSTREAM", 502)
+    except Exception as e:
+        why = "AI 服务没有响应"
+        resp = _err(why + f"（{type(e).__name__}，积分已返还）", "UPSTREAM", 502)
+    else:
+        if 200 <= status < 300 and _usable(payload, kind):
+            resp = Response(payload, status=status, mimetype="application/json")
+            resp.headers["X-Studio-Credits"] = str(balance)
+            return resp
+        why = "AI 服务没有返回内容" if 200 <= status < 300 else f"AI 服务返回 {status}"
+        resp = _err(why + "（积分已返还）", "UPSTREAM", 502)
+    bal = _studio_refund(uid, rid, cost, why)
+    resp.headers["X-Studio-Credits"] = str(balance if bal is None else bal)
+    return resp
 
 
 @app.post("/api/studio/ai")
 def api_studio_ai():
-    import base64
     # Vercel 运行时上 get_json 偶发拿不到 body：直接读原始字节解析
     raw = request.get_data(cache=True)
     try:
@@ -42,74 +257,38 @@ def api_studio_ai():
     if not isinstance(data, dict):
         data = {}
     url = str(data.get("url") or "")
-    parts = urllib.parse.urlsplit(url)
-    if parts.scheme != "https" or parts.hostname not in STUDIO_AI_HOSTS:
-        return jsonify({"error": {"message": "这个地址不在允许转发的名单里"}}), 403
     headers = {}
     for k, v in (data.get("headers") or {}).items():
         if str(k).lower() in STUDIO_AI_HEADERS and isinstance(v, str):
             headers[str(k)] = v
-    # ---- 拉片台积分模式：请求不带鉴权头时视为平台积分调用，注入平台 Key 并扣积分 ----
-    byo = any(k.lower() in ("authorization", "x-goog-api-key") for k in headers)
-    uid = session.get("uid")
-    prof = _find_user(uid) if uid else None
-    if uid and not prof:
-        session.pop("uid", None)
-        uid, prof = None, None
-    if not byo:
-        cfg = (data_config().get("studio") or {})
-        pk = (cfg.get("ai_key") or "").strip()
-        if not pk:
-            return jsonify({"error": {"message": "平台 AI 尚未开放：请稍后再试，或在设置里改用你自己的 API Key",
-                                       "code": "NO_PLATFORM_KEY"}}), 501
-        if not uid:
-            return jsonify({"error": {"message": "平台 AI 需要登录后使用", "code": "LOGIN_REQUIRED"}}), 401
-        # 图片数 → 积分（1 张图 1 积分，最低 1；音频 1 次 2 积分）
-        body_str = (data.get("body_b64") or "")
-        try:
-            body_txt = base64.b64decode(body_str + "===").decode("utf-8", "ignore")
-        except Exception:
-            body_txt = body_str[:0]
-        images = len(re.findall(r'"image_url"|"inline_data"', body_txt))
-        cost = max(1, images) if images else 2
-        bal = int(prof.get("credits") or 0)
-        if bal < cost:
-            return jsonify({"error": {"message": f"积分不足：本次需要 {cost}，余额 {bal}。可在「偏好设置 › 账号」里充值",
-                                      "code": "NO_CREDITS", "need": cost, "balance": bal}}), 402
-        prof["credits"] = bal - cost
-        prof.setdefault("credit_log", []).append(
-            {"t": int(_time.time()), "delta": -cost, "balance": bal - cost, "kind": "ai", "url": url[:90]})
-        _save_user(uid, prof)
-        headers.setdefault("Authorization", "")
-        if "generativelanguage" in parts.hostname:
-            headers["x-goog-api-key"] = pk
-            headers.pop("Authorization", None)
-        else:
-            headers["Authorization"] = "Bearer " + pk
-        headers.setdefault("Content-Type", "application/json")
     body = None
     if data.get("body_b64"):
         try:
             body = base64.b64decode(data["body_b64"], validate=True)
         except Exception:
-            return jsonify({"error": {"message": "请求内容无法解码"}}), 400
+            return _err("请求内容无法解码", "BAD_BODY", 400)
         if len(body) > STUDIO_AI_MAX_BODY:
-            return jsonify({"error": {"message": "请求内容过大"}}), 413
+            return _err("请求内容过大", "TOO_LARGE", 413)
     method = str(data.get("method") or "POST").upper()
     if method not in ("GET", "POST"):
-        return jsonify({"error": {"message": "不支持的请求方法"}}), 400
+        return _err("不支持的请求方法", "BAD_METHOD", 400)
     if method == "GET":
         body = None
+
+    byo = any(k.lower() in ("authorization", "x-goog-api-key") for k in headers)
+    if data.get("platform") is True and not byo:
+        return _studio_platform_relay(headers, body)
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme != "https" or parts.hostname not in STUDIO_AI_HOSTS:
+        return jsonify({"error": {"message": "这个地址不在允许转发的名单里"}}), 403
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=120) as r:
-            payload = r.read(16 * 1024 * 1024)
-            status = r.status
+            return Response(r.read(16 * 1024 * 1024), status=r.status, mimetype="application/json")
     except urllib.error.HTTPError as e:
         return Response(e.read(65536), status=e.code, mimetype="application/json")
     except Exception as e:
         return jsonify({"error": {"message": "转发请求失败：" + str(e)}}), 502
-    return Response(payload, status=status, mimetype="application/json")
 
 PRICE = float(os.environ.get("PRICE", "9.9"))          # 预留（Vercel 版第一期无付费）
 PRICE = round(PRICE, 2)
@@ -339,6 +518,134 @@ def _save_user(name, profile):
     data_write(d)
 
 
+# ---------------- 拉片台积分：数据层 ----------------
+# data.json 是整份读改写。积分这种「读余额 → 扣减 → 写回」的操作如果各改各的再整份写回，
+# 并发时会互相覆盖（扣了没记上、或余额被改回去）。所以凡是改积分，一律走下面的
+# _mutate_data：每次读最新内容、带 sha 写入，冲突（别的实例刚写过）就基于最新内容重来
+
+import copy as _copy
+
+_MUTATE_LOCK = __import__("threading").Lock()
+STUDIO_RESERVE_TTL = 600      # 预扣记录的保留时长：超时视为已确认（实例被回收、来不及回写时的兜底）
+STUDIO_CREDIT_KINDS = {       # 积分流水的类型 → (中文, 英文)
+    "signup": ("注册赠送", "Registration bonus"),
+    "topup": ("积分充值", "Credit top-up"),
+    "ai": ("AI 分析", "AI analysis"),
+    "refund": ("分析返还", "Analysis refund"),
+    "admin": ("人工调整", "Manual adjustment"),
+}
+
+
+class CreditShort(Exception):
+    """积分不足"""
+
+    def __init__(self, need, balance):
+        super().__init__("insufficient credits")
+        self.need, self.balance = need, balance
+
+
+def _gc_reservations(prof):
+    """清掉过期的预扣记录。请求成功后不再回写，记录只是占位，过期即视为已确认"""
+    r = prof.get("reserved")
+    if isinstance(r, dict) and r:
+        now = _time.time()
+        for k in [k for k, v in r.items() if not isinstance(v, dict) or now - float(v.get("t") or 0) > STUDIO_RESERVE_TTL]:
+            r.pop(k, None)
+    if not r:
+        prof.pop("reserved", None)
+
+
+def _credit_log(prof, delta, kind, note="", balance=None):
+    log = prof.setdefault("credit_log", [])
+    log.append({"t": int(_time.time()), "delta": int(delta), "kind": kind,
+                "note": str(note or "")[:60],
+                "balance": int(balance if balance is not None else prof.get("credits") or 0)})
+    del log[:-200]
+
+
+def _mutate_data(fn):
+    """读最新 data.json → fn(data) 就地修改 → 写回；写冲突时基于最新内容重新应用 fn。
+    fn 抛异常 = 放弃本次修改（不写）。"""
+    last = None
+    for attempt in range(5):
+        with _MUTATE_LOCK:
+            fresh = _copy.deepcopy(data_read(force=True))
+            with _DATA_LOCK:
+                sha = _DATA_CACHE["sha"]
+            out = fn(fresh)
+            body = {"message": "update user data",
+                    "content": _b64.b64encode(json.dumps(fresh, ensure_ascii=False).encode()).decode(),
+                    "sha": sha}
+            try:
+                r = _gh(f"/repos/{DATA_REPO}/contents/data.json", method="PUT", body=body)
+            except Exception as e:
+                last = e
+                continue
+            with _DATA_LOCK:
+                _DATA_CACHE.update(sha=r["content"]["sha"], data=fresh, ts=_time.time())
+            return out
+    raise last
+
+
+class _NoUser(Exception):
+    pass
+
+
+def _mutate_user(name, fn, create=False):
+    """改一个用户的资料：fn(profile) 就地修改并返回结果。用户不存在时返回 None 且不写（create=True 则新建）"""
+    box = {}
+
+    def apply(d):
+        users = d.setdefault("users", {})
+        prof = users.get(name)
+        if not isinstance(prof, dict):
+            if not create:
+                raise _NoUser()
+            prof = {}
+        _gc_reservations(prof)
+        box["out"] = fn(prof)
+        users[name] = prof
+
+    try:
+        _mutate_data(apply)
+    except _NoUser:
+        return None
+    return box.get("out")
+
+
+def _studio_cfg():
+    c = data_config().get("studio")
+    return c if isinstance(c, dict) else {}
+
+
+def _welcome_gift(provider):
+    """注册赠送的积分：第三方登录（邮箱已验证）送 welcome_credits，账密注册送 welcome_local"""
+    c = _studio_cfg()
+    try:
+        raw = c.get("welcome_credits", 40) if provider != "local" else (c.get("welcome_local") or 0)
+        return max(0, int(raw))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _new_profile(provider, email="", pass_hash=""):
+    """新用户资料（含注册赠送的积分与流水）"""
+    prof = {"pass_hash": pass_hash or generate_password_hash(_secrets.token_hex(16)),
+            "paid": False, "credits": 0, "created": int(_time.time()), "provider": provider}
+    if email:
+        prof["email"] = email
+    gift = _welcome_gift(provider)
+    if gift:
+        prof["credits"] = gift
+        _credit_log(prof, gift, "signup", STUDIO_CREDIT_KINDS["signup"][0], gift)
+    return prof
+
+
+def _ensure_user(name, provider, email=""):
+    """第三方首次登录即注册；已存在则不动"""
+    _mutate_user(name, lambda p: p.update(_new_profile(provider, email)) if not p else None, create=True)
+
+
 @app.post("/api/auth/register")
 def auth_register():
     d = request.get_json(silent=True) or {}
@@ -350,8 +657,19 @@ def auth_register():
         return jsonify(error=_e("Password must be at least 6 characters", "Password must be at least 6 characters", _lang())), 400
     if name in _users():
         return jsonify(error=_e("Username already taken", "Username already taken", _lang())), 409
-    _save_user(name, {"pass_hash": generate_password_hash(pwd), "paid": False,
-                      "created": int(_time.time()), "provider": "local"})
+
+    class _Taken(Exception):
+        pass
+
+    def create(p):
+        if p:
+            raise _Taken()
+        p.update(_new_profile("local", "", generate_password_hash(pwd)))
+
+    try:
+        _mutate_user(name, create, create=True)
+    except _Taken:
+        return jsonify(error=_e("Username already taken", "Username already taken", _lang())), 409
     session["uid"] = name
     return jsonify(ok=True, user={"name": name, "paid": False})
 
@@ -374,48 +692,82 @@ def auth_logout():
     return jsonify(ok=True)
 
 
+def _studio_caps():
+    """拉片台的能力开关（决定前端显示哪些入口）。不含任何密钥"""
+    p = _studio_platform()
+    c = _studio_cfg()
+    cfg = data_config()
+    oauth = [k for k in ("google", "github") if (cfg.get(k) or {}).get("client_id")]
+    image = str(c.get("topup_image") or "").strip()
+    if not image.lower().startswith(("http://", "https://")):
+        image = ""
+    return {
+        "platform": {"enabled": bool(p), "kind": p["kind"] if p else None,
+                     "model": p["model"] if p else None,
+                     "asr": bool(p and str(c.get("asr_base_url") or "").strip())},
+        "oauth": oauth,
+        "welcome": _welcome_gift("oauth" if oauth else "local"),
+        "welcome_local": _welcome_gift("local"),
+        "topup": {"note": str(c.get("topup_note") or "").strip()[:300],
+                  "price": str(c.get("topup_price") or "").strip()[:120],
+                  "image": image},
+    }
+
+
 @app.get("/api/studio/me")
 def studio_me():
-    """拉片台登录态 + 积分余额。Google / 账号密码登录都在这里汇合"""
+    """拉片台登录态 + 积分余额 + 能力开关。Google / GitHub / 账号密码登录都在这里汇合"""
     uid = session.get("uid")
+    if uid:
+        data_read(force=True)            # 余额要准：不走 10 秒缓存
     prof = _find_user(uid) if uid else None
     if uid and not prof:
         session.pop("uid", None)
-        return jsonify(user=None)
     if not prof:
-        return jsonify(user=None)
-    return jsonify(user={
-        "name": uid,
-        "provider": prof.get("provider", "local"),
-        "credits": int(prof.get("credits") or 0),
-        "credit_log": (prof.get("credit_log") or [])[-30:],
-        "email": prof.get("email") or "",
-    })
+        return jsonify(user=None, caps=_studio_caps())
+    return jsonify(
+        user={"name": uid,
+              "provider": prof.get("provider", "local"),
+              "credits": int(prof.get("credits") or 0),
+              "credit_log": [{k: r.get(k) for k in ("t", "delta", "kind", "note", "balance") if k in r}
+                             for r in (prof.get("credit_log") or [])[-100:]],
+              "email": prof.get("email") or ""},
+        caps=_studio_caps())
 
 
 @app.post("/api/studio/credits/grant")
 def studio_credits_grant():
-    """管理员充值：body {user, amount, note}，需要管理员会话或 ADMIN_TOKEN"""
+    """管理员充值：body {user, amount, note}，amount 为负表示扣回。需要管理员会话或 ADMIN_TOKEN"""
     d = request.get_json(silent=True) or {}
     token = (request.headers.get("x-admin-token") or "").strip()
-    admin_ok = token and token == os.environ.get("ADMIN_TOKEN", "") and token != ""
+    admin_ok = bool(token) and token == os.environ.get("ADMIN_TOKEN", "")
     if not admin_ok:
-        # 管理后台会话也允许（与 /admin 的口令体系一致）
-        admin_ok = session.get("admin")
-    target = (d.get("user") or "").strip()
-    amount = int(d.get("amount") or 0)
-    if not admin_ok or not target or not amount:
+        admin_ok = session.get("admin") is True
+    target = str(d.get("user") or "").strip()
+    try:
+        amount = int(d.get("amount") or 0)
+    except (TypeError, ValueError):
+        amount = 0
+    note = str(d.get("note") or "").strip()[:60]
+    if not admin_ok:
         return jsonify(error="forbidden"), 403
-    prof = _find_user(target)
-    if not prof:
+    if not target or not amount or abs(amount) > 1000000:
+        return jsonify(error="bad request"), 400
+
+    def apply(p):
+        bal = int(p.get("credits") or 0) + amount
+        p["credits"] = bal
+        _credit_log(p, amount, "topup" if amount > 0 else "admin", note, bal)
+        return bal
+
+    try:
+        bal = _mutate_user(target, apply)
+    except Exception as e:
+        print(f"STUDIO GRANT FAILED {target}: {e}", flush=True)
+        return jsonify(error="save failed, try again"), 503
+    if bal is None:
         return jsonify(error="no such user"), 404
-    bal = int(prof.get("credits") or 0)
-    prof["credits"] = bal + amount
-    prof.setdefault("credit_log", []).append(
-        {"t": int(_time.time()), "delta": amount, "balance": bal + amount,
-         "kind": "topup", "note": (d.get("note") or "")[:60]})
-    _save_user(target, prof)
-    return jsonify(ok=True, credits=prof["credits"])
+    return jsonify(ok=True, credits=bal)
 
 
 @app.get("/api/me")
@@ -647,13 +999,22 @@ def api_zip():
                              "Cache-Control": "no-store"})
 
 
+def _safe_next(value):
+    """OAuth 完成后的站内跳转目标：只接受以单个 / 开头的相对路径（防开放重定向）"""
+    v = str(value or "").strip()
+    plain = not any(ord(ch) < 33 or ch == "\\" for ch in v)
+    if v.startswith("/") and not v.startswith("//") and plain:
+        return v
+    return "/"
+
+
 @app.get("/oauth/google/login")
 def google_oauth_login():
     cfg = data_config().get("google") or {}
     cid = cfg.get("client_id") or ""
     if not cid:
         return jsonify(error="Google login is not configured yet"), 501
-    state = _secrets.token_hex(16)
+    state = _secrets.token_hex(16) + "|" + _safe_next(request.args.get("next"))
     session["g_state"] = state
     host = request.host_url.rstrip("/")
     q = urllib.parse.urlencode({
@@ -668,8 +1029,10 @@ def google_oauth_callback():
     code = request.args.get("code")
     state = request.args.get("state", "")
     cfg = data_config().get("google") or {}
-    if not code or state != session.get("g_state", "") or not cfg.get("client_id"):
-        return redirect("/?oauth=err")
+    nxt = _safe_next(state.split("|", 1)[1] if "|" in (state or "") else "/")
+    back = lambda ok: redirect(nxt + ("&" if "?" in nxt else "?") + "oauth=" + ("ok" if ok else "err"))  # noqa: E731
+    if not code or not state or state.split("|", 1)[0] != str(session.get("g_state", "")).split("|", 1)[0] or not cfg.get("client_id"):
+        return back(False)
     session.pop("g_state", None)
     try:
         body = urllib.parse.urlencode({
@@ -682,21 +1045,18 @@ def google_oauth_callback():
         tok = json.loads(urllib.request.urlopen(req, timeout=30).read())
         id_token = tok.get("id_token") or ""
         if not id_token:
-            return redirect("/?oauth=err")
+            return back(False)
         payload = id_token.split(".")[1]
         payload += "=" * (-len(payload) % 4)
         info = json.loads(_b64.urlsafe_b64decode(payload))
         email = info.get("email") or ""
-        if not email:
-            return redirect("/?oauth=err")
-        if not _find_user(email):
-            _save_user(email, {"pass_hash": generate_password_hash(_secrets.token_hex(16)),
-                               "paid": False, "created": int(_time.time()),
-                               "provider": "google", "email": email})
+        if not email or info.get("email_verified") is False:
+            return back(False)
+        _ensure_user(email, "google", email)      # 首次登录即注册（带注册赠送积分）
         session["uid"] = email
-        return redirect("/?oauth=ok")
+        return back(True)
     except Exception:
-        return redirect("/?oauth=err")
+        return back(False)
 
 
 @app.get("/oauth/github/login")
@@ -715,7 +1075,7 @@ def _gh_login_impl():
     cid = cfg.get("client_id") or ""
     if not cid:
         return jsonify(error="GitHub login is not configured yet"), 501
-    state = _secrets.token_hex(16)
+    state = _secrets.token_hex(16) + "|" + _safe_next(request.args.get("next"))
     session["gh_state"] = state
     host = request.host_url.rstrip("/")
     q = urllib.parse.urlencode({"client_id": cid, "redirect_uri": host + "/oauth/github/callback",
@@ -728,8 +1088,10 @@ def gh_oauth_callback():
     code = request.args.get("code")
     state = request.args.get("state", "")
     cfg = data_config().get("github") or {}
-    if not code or state != session.get("gh_state", "") or not cfg.get("client_id"):
-        return redirect("/?oauth=err")
+    nxt = _safe_next(state.split("|", 1)[1] if "|" in (state or "") else "/")
+    back = lambda ok: redirect(nxt + ("&" if "?" in nxt else "?") + "oauth=" + ("ok" if ok else "err"))  # noqa: E731
+    if not code or not state or state.split("|", 1)[0] != str(session.get("gh_state", "")).split("|", 1)[0] or not cfg.get("client_id"):
+        return back(False)
     session.pop("gh_state", None)
     try:
         body = urllib.parse.urlencode({"client_id": cfg["client_id"],
@@ -741,7 +1103,7 @@ def gh_oauth_callback():
                                               "User-Agent": "video-downloader"})
         tok = json.loads(urllib.request.urlopen(req, timeout=30).read()).get("access_token") or ""
         if not tok:
-            return redirect("/?oauth=err")
+            return back(False)
         h = {"Authorization": "Bearer " + tok, "Accept": "application/json",
              "User-Agent": "video-downloader"}
         uinfo = json.loads(urllib.request.urlopen(
@@ -754,15 +1116,12 @@ def gh_oauth_callback():
             email = next((x["email"] for x in emails if x.get("primary")), "")
         email = email or (uinfo.get("login") or "")
         if not email:
-            return redirect("/?oauth=err")
-        if not _find_user(email):
-            _save_user(email, {"pass_hash": generate_password_hash(_secrets.token_hex(16)),
-                               "paid": False, "created": int(_time.time()),
-                               "provider": "github", "email": email})
+            return back(False)
+        _ensure_user(email, "github", email)      # 首次登录即注册（带注册赠送积分）
         session["uid"] = email
-        return redirect("/?oauth=ok")
+        return back(True)
     except Exception:
-        return redirect("/?oauth=err")
+        return back(False)
 
 
 # ---------------- GitHub one-click setup (App Manifest) ----------------
@@ -1278,7 +1637,8 @@ def admin_data():
         p = p or {}
         out.append({"name": name, "provider": p.get("provider") or "local",
                     "paid": bool(p.get("paid")), "created": p.get("created"),
-                    "email": p.get("email") or ""})
+                    "email": p.get("email") or "",
+                    "credits": int(p.get("credits") or 0)})
     out.sort(key=lambda x: x.get("created") or 0, reverse=True)
     return jsonify(users=out,
                    config={"paid_required": bool(data_config().get("paid_required", False)),
@@ -1312,9 +1672,21 @@ def admin_stats():
     total = len(users)
     paid = sum(1 for u in users.values() if (u or {}).get("paid"))
     gh = sum(1 for u in users.values() if (u or {}).get("provider") == "github")
+    google = sum(1 for u in users.values() if (u or {}).get("provider") == "google")
     local = sum(1 for u in users.values() if (u or {}).get("provider") == "local")
     today = sum(1 for u in users.values() if ((u or {}).get("created") or 0) >= day0)
-    return jsonify(total=total, paid=paid, github=gh, local=local, today=today,
+    granted = used = 0                      # 积分：累计发放（赠送 + 充值）/ 累计被 AI 分析消耗
+    for u in users.values():
+        for r in (u or {}).get("credit_log") or []:
+            if not isinstance(r, dict):
+                continue
+            delta = int(r.get("delta") or 0)
+            if delta > 0 and r.get("kind") in ("signup", "topup"):
+                granted += delta
+            elif delta < 0 and r.get("kind") == "ai":
+                used -= delta
+    return jsonify(total=total, paid=paid, github=gh, google=google, local=local, today=today,
+                   credits_granted=granted, credits_used=used,
                    cookie=_yt_cookie_status())
 
 
@@ -1349,16 +1721,93 @@ def admin_user_delete():
     return jsonify(ok=True)
 
 
+STUDIO_TEXT = {"kind": 20, "base_url": 200, "model": 80, "asr_base_url": 200, "asr_model": 80,
+               "topup_note": 300, "topup_price": 120, "topup_image": 300}
+STUDIO_NUM = {"welcome_credits": 1000000, "welcome_local": 1000000, "timeout": 240}
+STUDIO_SECRET = ("ai_key", "asr_key")
+
+
+def _studio_admin_view():
+    """后台用的平台配置视图：密钥只给「是否已设置」和末 4 位"""
+    c = _studio_cfg()
+    out = {k: str(c.get(k) or "") for k in STUDIO_TEXT}
+    out["kind"] = out["kind"] or "gemini"
+    out.update({k: int(c.get(k) or 0) for k in STUDIO_NUM})
+    out["welcome_credits"] = int(c.get("welcome_credits", 40) or 0)
+    out["timeout"] = int(c.get("timeout") or 150)
+    for k in STUDIO_SECRET:
+        v = str(c.get(k) or "")
+        out[k + "_set"] = bool(v)
+        out[k + "_hint"] = ("…" + v[-4:]) if len(v) > 8 else ""
+    return out
+
+
+def _secret_hint(d):
+    v = str(d.get("client_secret") or "")
+    return bool(v), (("…" + v[-4:]) if len(v) > 8 else "")
+
+
 @app.get("/api/admin/config")
 def admin_config_get():
     gate = _admin_gate()
     if gate:
         return gate
     c = data_read().get("config") or {}
+    g_set, g_hint = _secret_hint(c.get("google") or {})
+    h_set, h_hint = _secret_hint(c.get("github") or {})
     return jsonify(paid_required=bool(c.get("paid_required")),
                    price=c.get("price", 9.9),
                    admin_user=_admin_user(),
-                   ad=c.get("ad") or {})
+                   ad=c.get("ad") or {},
+                   studio=_studio_admin_view(),
+                   google={"client_id": str((c.get("google") or {}).get("client_id") or ""),
+                           "secret_set": g_set, "secret_hint": g_hint},
+                   github={"client_id": str((c.get("github") or {}).get("client_id") or ""),
+                           "secret_set": h_set, "secret_hint": h_hint})
+
+
+def _upstream_detail(raw):
+    try:
+        j = json.loads((raw or b"{}").decode("utf-8"))
+        e = j.get("error")
+        return str(e.get("message", "") if isinstance(e, dict) else (e or j.get("message") or ""))[:200]
+    except Exception:
+        return ""
+
+
+@app.post("/api/admin/studio/test")
+def admin_studio_test():
+    """试一下平台 AI 的 Key / 接口地址 / 模型能不能用（不扣任何人的积分）"""
+    gate = _admin_gate()
+    if gate:
+        return gate
+    plat = _studio_platform()
+    if not plat:
+        return jsonify(ok=False, error="平台 AI 还没配置完整：需要 API Key、接口地址和模型名"), 400
+    if plat["kind"] == "gemini":
+        body = {"contents": [{"role": "user", "parts": [{"text": "请只回复四个字：连接成功"}]}]}
+    else:
+        body = {"model": plat["model"], "temperature": 0, "stream": False,
+                "messages": [{"role": "user", "content": "请只回复四个字：连接成功"}]}
+    try:
+        status, payload = _platform_request(plat, json.dumps(body, ensure_ascii=False).encode())
+    except urllib.error.HTTPError as e:
+        detail = _upstream_detail(e.read(65536))
+        return jsonify(ok=False, error=f"服务商返回 {e.code}" + (f"：{detail}" if detail else "") + "（检查 Key 是否有效、模型名是否正确）")
+    except Exception as e:
+        return jsonify(ok=False, error="连不上服务商（" + type(e).__name__ + "）：检查接口地址和网络")
+    text = ""
+    try:
+        d = json.loads(payload.decode("utf-8"))
+        if plat["kind"] == "gemini":
+            text = "".join(str(p.get("text") or "") for p in (((d.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []) if isinstance(p, dict))
+        else:
+            text = str(((d.get("choices") or [{}])[0].get("message") or {}).get("content") or "")
+    except Exception:
+        pass
+    if not text.strip():
+        return jsonify(ok=False, error=f"服务商没有返回文字（HTTP {status}）：" + _upstream_detail(payload)[:200])
+    return jsonify(ok=True, text=text.strip()[:60], model=plat["model"], kind=plat["kind"])
 
 
 @app.post("/api/admin/config")
@@ -1367,30 +1816,64 @@ def admin_config_set():
     if gate:
         return gate
     d = request.get_json(silent=True) or {}
-    dd = data_read()
-    c = dd.setdefault("config", {})
-    if "paid_required" in d:
-        c["paid_required"] = bool(d.get("paid_required"))
-    if "price" in d:
-        try:
-            c["price"] = round(float(d["price"]), 2)
-        except (TypeError, ValueError):
-            pass
-    if d.get("admin_user"):
-        c["admin_user"] = str(d["admin_user"]).strip()
-    if d.get("admin_pass"):
-        c["admin_pass_hash"] = generate_password_hash(str(d["admin_pass"]))
-    if "ad" in d:
-        a = d.get("ad") or {}
-        c["ad"] = {
-            "enabled": bool(a.get("enabled")),
-            "title": str(a.get("title") or "")[:60],
-            "text": str(a.get("text") or "")[:200],
-            "url": str(a.get("url") or "")[:300],
-            "image": str(a.get("image") or "")[:300],
-            "button": str(a.get("button") or "")[:20],
-        }
-    data_write(dd)
+
+    def apply(dd):
+        c = dd.setdefault("config", {})
+        if "paid_required" in d:
+            c["paid_required"] = bool(d.get("paid_required"))
+        if "price" in d:
+            try:
+                c["price"] = round(float(d["price"]), 2)
+            except (TypeError, ValueError):
+                pass
+        if d.get("admin_user"):
+            c["admin_user"] = str(d["admin_user"]).strip()
+        if d.get("admin_pass"):
+            c["admin_pass_hash"] = generate_password_hash(str(d["admin_pass"]))
+        if "ad" in d:
+            a = d.get("ad") or {}
+            c["ad"] = {
+                "enabled": bool(a.get("enabled")),
+                "title": str(a.get("title") or "")[:60],
+                "text": str(a.get("text") or "")[:200],
+                "url": str(a.get("url") or "")[:300],
+                "image": str(a.get("image") or "")[:300],
+                "button": str(a.get("button") or "")[:20],
+            }
+        if isinstance(d.get("studio"), dict):
+            s = d["studio"]
+            sc = c.setdefault("studio", {})
+            for k, lim in STUDIO_TEXT.items():
+                if k in s:
+                    sc[k] = str(s.get(k) or "").strip()[:lim]
+            if sc.get("kind") not in ("gemini", "openai"):
+                sc["kind"] = "gemini"
+            for k, lim in STUDIO_NUM.items():
+                if k in s:
+                    try:
+                        sc[k] = min(lim, max(0, int(float(s.get(k)))))
+                    except (TypeError, ValueError):
+                        pass
+            for k in STUDIO_SECRET:
+                if str(s.get(k) or "").strip():
+                    sc[k] = str(s[k]).strip()[:400]       # 填了才改；留空 = 保持原样
+                elif s.get("clear_" + k):
+                    sc.pop(k, None)
+        for prov in ("google", "github"):
+            if isinstance(d.get(prov), dict):
+                pc = d[prov]
+                cur = c.get(prov) if isinstance(c.get(prov), dict) else {}
+                if str(pc.get("client_id") or "").strip():
+                    cur["client_id"] = str(pc["client_id"]).strip()[:200]
+                if str(pc.get("client_secret") or "").strip():
+                    cur["client_secret"] = str(pc["client_secret"]).strip()[:200]
+                c[prov] = cur
+
+    try:
+        _mutate_data(apply)
+    except Exception as e:
+        print(f"ADMIN CONFIG SAVE FAILED: {e}", flush=True)
+        return jsonify(error="保存失败：数据存储暂时不可用，请稍后重试"), 503
     return jsonify(ok=True)
 
 

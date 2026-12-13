@@ -5,7 +5,7 @@ import { $, el, icon, clear, stripExt, fmtClock, fmtTC, fmtRange, fmtDur, uid, c
 import * as player from './player.js';
 import { shotsOf, touch } from './project.js';
 import { decodeFull, decodeRange, audioBufferToWav, rmsCurve, peakAt } from './audio.js';
-import { aiConfig, chatJSON } from './aiprovider.js';
+import { aiConfig, chatJSON, platformMode } from './aiprovider.js';
 import { toast, promptDialog, confirmDialog, segControl, setBusy } from './ui.js';
 import { openSettings } from './dialogs.js';
 
@@ -119,7 +119,8 @@ export async function analyzeAudio(a, b, { signal, onProgress } = {}) {
   const p = S.project;
   if (!p) return null;
   const config = aiConfig('audio');
-  if (!config.key) throw Object.assign(new Error('还没有填写声音分析的 API Key'), { code: 'NO_KEY' });
+  // 平台积分模式下不需要自己的 Key；平台没开放时 chat() 会给出明确的提示
+  if (!config.key && !platformMode()) throw Object.assign(new Error('还没有填写声音分析的 API Key'), { code: 'NO_KEY' });
   const dur = b - a;
   if (dur > MAX_AI_SECONDS + 0.01) throw new Error(`一次最多分析 ${MAX_AI_SECONDS} 秒：请先选一个更短的范围`);
   onProgress?.(0.05, '读取音轨…');
@@ -476,9 +477,12 @@ async function runAnalysis() {
   } catch (err) {
     if (err?.name !== 'AbortError') {
       console.warn(err);
-      if (err?.code === 'NO_KEY') {
-        toast('请先在「偏好设置 › 声音分析」里填写 API Key', 'warn', 5000);
-        openSettings('audio');
+      const code = err?.code;
+      // 没积分 / 没登录：账号模块已经弹了充值或登录引导，这里不再叠一条报错
+      if (code === 'NO_CREDITS' || code === 'LOGIN_REQUIRED') { /* 已有引导 */ }
+      else if (code === 'NO_KEY' || code === 'NO_PLATFORM') {
+        toast(code === 'NO_PLATFORM' ? err.message : '请先在「偏好设置 › 声音分析」里填写 API Key', 'warn', 6000);
+        openSettings(code === 'NO_PLATFORM' ? 'ai' : 'audio');
       } else toast('声音分析失败：' + (err?.message || '未知错误'), 'err', 7000);
     }
   } finally {

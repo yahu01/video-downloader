@@ -1,3 +1,5 @@
 .vercel
 .env*
 chk2.js
+__pycache__/
+*.pyc

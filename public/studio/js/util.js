@@ -21,7 +21,8 @@ export function el(tag, attrs, ...children) {
   return node;
 }
 
-function append(node, children) {
+// 往节点里加子节点：会拍平数组、跳过 null / false（直接用原生 append 会把它们变成字面量 "null"）
+export function append(node, children) {
   for (const c of children.flat(9)) {
     if (c == null || c === false) continue;
     node.append(c instanceof Node ? c : String(c));

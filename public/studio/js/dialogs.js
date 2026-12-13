@@ -8,7 +8,7 @@ import { library, openVideo, deleteVideo, closeProject } from './session.js';
 import { db, storeSizes, storageEstimate } from './db.js';
 import { applyLang, t } from './i18n.js';
 import { modal, toast, confirmDialog, segControl } from './ui.js';
-import { auth, credits, openLogin, openAccount } from './studio-auth.js';
+import { auth, credits, openLogin, openAccount, openTopup } from './studio-auth.js';
 import { canPickDir, pickExportDir, clearExportDir } from './exporter.js';
 import { PROVIDERS, aiConfig, saveAiConfig, providersFor, testConnection, testAsr, fetchModels } from './aiprovider.js';
 import { engineInfo } from './detect.js';
@@ -197,6 +197,7 @@ function pageAI(rebuild) {
       rowEl(t('使用平台积分跑 AI'), platformHint, platformSwitch),
       rowEl(t('账号与积分'), accountHint,
         el('div', { class: 'row', style: 'justify-content:flex-end' },
+          miniBtn(t('充值'), () => openTopup({})),
           miniBtn(t(auth.user ? '账号与积分' : '登录 / 注册'), () => (auth.user ? openAccount() : openLogin())))),
     )] : []),
     ...(plat.enabled && !settings.ai.platformOptOut

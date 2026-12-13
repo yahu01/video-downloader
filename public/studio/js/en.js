@@ -436,4 +436,9 @@ setDictionary({
   '欢迎回来': 'Welcome back',
   '账号已创建，欢迎使用': 'Account created. Welcome!',
   '当前部署没有账号体系（纯静态托管）': 'This deployment has no account system (static hosting only)',
+  '预计': 'est.',
+  '预计消耗约': 'estimated cost:',
+  '（翻译另计）': ' (translation extra)',
+  '登录后自动使用：每张截图 1 积分，提交时预扣、失败原额返还；关闭后用下面自己的 API Key': 'Automatic when signed in: 1 credit per screenshot, reserved on submission and refunded on failure. Turn off to use your own API key below.',
+  '正在使用平台积分：下面的服务商设置暂不使用，改用自己的 Key 就把上面的开关关掉。': 'Platform credits are in use: the provider settings below are not used. Turn the switch above off to use your own key.',
 });

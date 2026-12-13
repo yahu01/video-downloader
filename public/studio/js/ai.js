@@ -9,7 +9,7 @@ import {
 import * as player from './player.js';
 import { shotsOf, shotByKey, shotMeta, updateShotField, removeCut, touch } from './project.js';
 import { renderCollage } from './collage.js';
-import { aiConfig, chat, chatJSON, FATAL_CODES } from './aiprovider.js';
+import { aiConfig, chat, chatJSON, FATAL_CODES, platformMode } from './aiprovider.js';
 import { credits } from './studio-auth.js';
 import { toast, confirmDialog } from './ui.js';
 import { saveSettings } from './settings.js';
@@ -17,6 +17,10 @@ import { openSettings } from './dialogs.js';
 
 const FIELDS = SHOT_COLUMNS.filter((c) => c.ai);
 const LABEL = Object.fromEntries(SHOT_COLUMNS.map((c) => [c.key, c.label]));
+// 本镜预计消耗的积分：与 analyzeShot 的截图数一致（<1.2s 取 1 帧，<4s 取 2 帧，其余 3 帧）
+const shotCost = (shot) => (!shot ? 0 : (shot.end - shot.start) < 1.2 ? 1 : (shot.end - shot.start) < 4 ? 2 : 3);
+const costHint = (n) => ` · ${t('预计')} ${n} ${t('积分')}`;
+const batchCost = () => shotsOf().filter((s) => !shotMeta(s.key)?.aiDone).reduce((sum, s) => sum + shotCost(s), 0);
 const SPEC = {
   shotSize: '"shotSize": 景别与构图，如「中景 · 三分法 · 浅景深」（10–30 字）',
   camera: '"camera": 机位与运镜，如「低角度 · 缓慢推近」（10–30 字）',
@@ -107,7 +111,7 @@ export async function analyzeBatch({ force = false, signal, onProgress } = {}) {
   await Promise.all([worker(), worker(), worker()]);
   if (fatal) throw fatal;
   // 平台积分模式下，报一下这一批实际花了多少积分
-  const spent = settings.ai.platform ? Math.max(0, before - credits()) : 0;
+  const spent = platformMode() ? Math.max(0, before - credits()) : 0;
   return { total: todo.length, failed, spent };
 }
 
@@ -300,11 +304,14 @@ export function syncShotPanel() {
   for (const id of ['btn-ai-prev', 'btn-ai-next', 'btn-ai-fav', 'btn-ai-del']) $(id).disabled = !has || busy;
   if (shot) {
     $('ai-shot-title').textContent = `Shot ${pad2(shot.index)}`;
-    $('ai-shot-tc').textContent = `${fmtRange(shot.start, shot.end)} · ${fmtDur(shot.end - shot.start)}`;
+    $('ai-shot-tc').textContent = `${fmtRange(shot.start, shot.end)} · ${fmtDur(shot.end - shot.start)}` +
+      (platformMode() ? costHint(shotCost(shot)) : '');
   } else {
     $('ai-shot-title').textContent = has ? '全片' : '—';
     $('ai-shot-tc').textContent = has ? '还没有剪辑点：做一次「镜头探测」或手动添加切点' : '导入视频后开始';
   }
+  // 批量分析按钮上标出还没分析过的镜头总共要多少积分
+  $('btn-ai-all').title = has && platformMode() ? `${t('预计')} ${batchCost()} ${t('积分')}` : '';
   const meta = (shot && shotMeta(shot.key)) || {};
   const active = document.activeElement;
   for (const [id, field] of INPUTS) {
@@ -352,8 +359,17 @@ export function syncFilmPanel() {
   $('film-empty').hidden = !!r;
   $('film-body').hidden = !r;
   $('btn-ai-film').disabled = !hasShots || !!job;
+  // 整片分析：画面总览图张数 = 消耗的积分（每张图 1 积分）
+  let filmCost = 0;
+  if (hasShots) {
+    const n = shotsOf(p).length;
+    const stride = Math.max(1, Math.ceil(n / 24));
+    filmCost = Math.ceil(Math.min(24, Math.ceil(n / stride)) / 12);
+  }
   $('film-hint').textContent = !p ? '导入视频后开始'
-    : hasShots ? `将读取 ${shotsOf(p).length} 个镜头的画面与分镜信息，生成报告并补全分镜` : '需先有镜头：请先执行「镜头探测」';
+    : hasShots ? `将读取 ${shotsOf(p).length} 个镜头的画面与分镜信息，生成报告并补全分镜` +
+      (platformMode() ? costHint(filmCost) : '')
+    : '需先有镜头：请先执行「镜头探测」';
   if (!r) return;
   $('film-overview').textContent = r.overview || '（暂无）';
   $('film-style').textContent = r.style || '（暂无）';
@@ -546,6 +562,7 @@ export function initAI() {
 
   bus.on('projectReady', () => { editKey = null; syncShotPanel(); syncFilmPanel(); });
   bus.on('change:select', syncShotPanel);
+  bus.on('ai:availability', () => { syncShotPanel(); syncFilmPanel(); });
   bus.on('change:cuts', () => { syncShotPanel(); syncFilmPanel(); });
   bus.on('change:shotfield', syncShotPanel);
   bus.on('change:report', syncFilmPanel);

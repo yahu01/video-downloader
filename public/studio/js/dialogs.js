@@ -165,7 +165,7 @@ function pageAI(rebuild) {
   const style = el('textarea', { rows: 3, placeholder: '例如：以商业广告导演视角，强调布光与机位' });
   const plat = auth.caps?.platform || { enabled: false };
   // 平台积分 = 原站的「CutGo AI」：后台配好平台 Key 才出现；没配就不给这个入口，免得点开一堆报错
-  const showPlatform = plat.enabled || settings.ai.platform;
+  const showPlatform = plat.enabled || settings.ai.platformOptOut;
   const accountHint = el('small', { class: 'dim' });
   const platformHint = el('small', { class: 'dim' });
   const sync = () => {
@@ -173,19 +173,17 @@ function pageAI(rebuild) {
       ? `${t('已登录')} ${auth.user.name} · ${t('积分余额')} ${credits()}`
       : t('登录后可用；新账号有赠送积分');
     platformHint.textContent = plat.enabled
-      ? t('无需 API Key，按截图张数扣积分（每张 1 积分）；提交时预扣，失败原额返还')
+      ? t('登录后自动使用：每张截图 1 积分，提交时预扣、失败原额返还；关闭后用下面自己的 API Key')
       : t('平台积分服务还没开放：请先用下面自己的 API Key');
   };
   sync();
   syncAccountRow = sync;
-  const platformSwitch = switchEl(settings.ai.platform, (v) => {
-    if (v && !plat.enabled) return;          // 平台没开放时不允许打开
-    saveSettings({ ai: { platform: v } });
+  const platformSwitch = switchEl(plat.enabled && !settings.ai.platformOptOut, (on) => {
+    saveSettings({ ai: { platformOptOut: !on } });   // 只记「关闭」这个动作；默认人人都是积分模式
     sync();
-    rebuild?.();                             // 重新渲染：开关下面的「自己的 API Key」部分随之提示是否在使用
-    if (v && !auth.user && auth.available) openLogin();
+    rebuild?.();                             // 重新渲染：下面的服务商设置随开关提示是否在使用
   });
-  if (!plat.enabled && !settings.ai.platform) platformSwitch.classList.add('disabled');
+  if (!plat.enabled) platformSwitch.classList.add('disabled');
   style.value = settings.ai.style || '';
   style.addEventListener('change', () => saveSettings({ ai: { style: style.value } }));
   const checks = SHOT_COLUMNS.filter((c) => c.ai).map((c) => {
@@ -201,8 +199,8 @@ function pageAI(rebuild) {
         el('div', { class: 'row', style: 'justify-content:flex-end' },
           miniBtn(t(auth.user ? '账号与积分' : '登录 / 注册'), () => (auth.user ? openAccount() : openLogin())))),
     )] : []),
-    ...(settings.ai.platform && plat.enabled
-      ? [el('p', { class: 'hint', style: 'margin:-4px 2px 12px' }, t('已开启平台积分：下面的服务商设置暂不使用。'))]
+    ...(plat.enabled && !settings.ai.platformOptOut
+      ? [el('p', { class: 'hint', style: 'margin:-4px 2px 12px' }, t('正在使用平台积分：下面的服务商设置暂不使用，改用自己的 Key 就把上面的开关关掉。'))]
       : []),
     ...providerBlock('chat', rebuild),
     group('分析',

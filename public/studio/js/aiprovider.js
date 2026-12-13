@@ -149,7 +149,8 @@ async function sendViaServer(url, headers, body, signal) {
   return res;
 }
 
-export const platformMode = () => !!settings.ai.platform;
+// 平台积分默认开启（登录即用）；只有用户在设置里明确关掉、或后台没开放时才走自己的 Key
+export const platformMode = () => !settings.ai.platformOptOut && !!auth.caps?.platform?.enabled;
 // 平台积分当前是否可用（后台配好了平台 Key 才算）；返回下发给前端的平台信息 {enabled, kind, model, asr}
 export const platformInfo = () => (platformMode() ? auth.caps?.platform : null);
 export const noPlatform = () => Object.assign(new Error('平台积分服务还没开放：请在「偏好设置 › AI」里改用自己的 API Key'), { code: 'NO_PLATFORM' });

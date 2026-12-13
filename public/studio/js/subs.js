@@ -341,14 +341,24 @@ async function run() {
   }
 }
 
+function syncCost() {
+  const p = S.project;
+  const [a, b] = subRange === 'sel' && p?.inPoint != null && p?.outPoint != null && p.outPoint > p.inPoint
+    ? [p.inPoint, p.outPoint] : [0, p?.duration || 0];
+  const chunks = Math.max(1, Math.ceil((b - a) / 22));
+  $('btn-subs-run').title = p ? `${t('预计消耗约')} ${chunks} ${t('积分')}${$('subs-translate').checked ? t('（翻译另计）') : ''}` : '';
+}
+
 export function initSubs() {
   for (const btn of document.querySelectorAll('[data-sub-range]')) {
     btn.addEventListener('click', () => {
       subRange = btn.dataset.subRange;
       for (const b of document.querySelectorAll('[data-sub-range]')) b.classList.toggle('on', b === btn);
       $('btn-subs-run').textContent = subRange === 'sel' ? '识别选区' : '生成全片字幕';
+      syncCost();
     });
   }
+  document.getElementById('subs-translate').addEventListener('change', syncCost);
   $('btn-subs-run').addEventListener('click', () => { if (running) running.abort(); else run(); });
   $('btn-subs-srt').addEventListener('click', () => bus.emit('exportSrt'));
   $('btn-subs-add').addEventListener('click', () => {
@@ -373,8 +383,9 @@ export function initSubs() {
     }
   });
   // 时间线字幕轨上点一下就选中那一条（右面板没开字幕页时自动切过去）
-  bus.on('projectReady', render);
+  bus.on('projectReady', () => { render(); syncCost(); });
   bus.on('change:subtitles', render);
+  bus.on('change:select', syncCost);
   bus.on('change:subsSel', markSel);
   bus.on('change:lang', render);
 }

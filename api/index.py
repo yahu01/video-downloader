@@ -1414,6 +1414,260 @@ _BILI_HDRS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebK
               "Referer": "https://www.bilibili.com/", "Accept": "application/json"}
 
 
+# ---------------- 文案提取：平台字幕优先；没有字幕 → 抽音频 → 平台 AI 语音转文字 ----------------
+
+_YT_SUB_LANGS = ["zh-Hans", "zh-CN", "zh-TW", "zh-Hant", "zh", "en", "ja", "ko", "ru", "es", "vi", "th"]
+
+
+def _cjk_join(lines):
+    """中文文案直接拼接（无空格），西文用空格"""
+    joined = "".join(lines) if re.search(r"[\u4e00-\u9fff]", "".join(lines)) else " ".join(lines)
+    return re.sub(r"[ \t]+", " ", joined).strip()
+
+
+def _yt_sub_text(subs, langs):
+    """从 yt-dlp 字幕表里挑语言并抓取解析成纯文本（json3 优先，vtt/srv 兜底）"""
+    for code in langs:
+        for f in subs.get(code) or []:
+            ext, fu = f.get("ext"), f.get("url") or ""
+            if ext not in ("json3", "srv3", "vtt", "srv1", "srv2") or not fu:
+                continue
+            try:
+                raw = urllib.request.urlopen(fu, timeout=30).read().decode("utf-8", "ignore")
+            except Exception:
+                continue
+            if ext == "json3":
+                try:
+                    lines = []
+                    for e in json.loads(raw).get("events") or []:
+                        t = "".join(str(s.get("utf8") or "") for s in (e.get("segs") or []))
+                        t = t.replace("\n", " ").strip()
+                        if t and (not lines or t != lines[-1]):   # 自动字幕滚动窗口去重
+                            lines.append(t)
+                    return _cjk_join(lines)
+                except Exception:
+                    return ""
+            raw = re.sub(r"<[^>]+>", "", raw)
+            lines = []
+            for line in raw.splitlines():
+                line = line.strip()
+                if not line or "-->" in line or \
+                   line.startswith(("WEBVTT", "Kind:", "Language:", "NOTE", "Align:", "Line:", "Position:")) or \
+                   re.match(r"^\d+$", line):
+                    continue
+                if not lines or line != lines[-1]:
+                    lines.append(line)
+            return _cjk_join(lines)
+    return ""
+
+
+def _yt_caption_text(url):
+    """YouTube：抓手动字幕 → 自动字幕（原语言优先，其次翻译表）→ (标题, 文本, 方式, 时长)"""
+    opts = {"quiet": True, "no_warnings": True, "noplaylist": True, "skip_download": True,
+            "writeautomaticsub": True, "subtitleslangs": _YT_SUB_LANGS,
+            "proxy": os.environ.get("PROXY_URL", "")}
+    cf = cookies_file()
+    if cf:
+        opts["cookiefile"] = cf
+        opts.update(_yt_runtime_opts())
+    with yt_dlp.YoutubeDL(opts) as y:
+        info = y.extract_info(url, download=False)
+    text = _yt_sub_text(info.get("subtitles") or {}, _YT_SUB_LANGS)
+    via = "字幕"
+    if not text:
+        auto = info.get("automatic_captions") or {}
+        srcl = [info.get("language") or "en"] if info.get("language") else []
+        text = _yt_sub_text(auto, srcl + _YT_SUB_LANGS)
+        via = "AI 字幕"
+    return (info.get("title") or "", text, via, info.get("duration"))
+
+
+def _bili_sub_text(bvid, cid, rq):
+    """B站 AI 字幕（x/player/v2，匿名可读）：有就返回文本，没有返回空"""
+    try:
+        j = rq.get(f"https://api.bilibili.com/x/player/v2?bvid={bvid}&cid={cid}",
+                   headers=_BILI_HDRS, timeout=20).json()
+        subs = (((j.get("data") or {}).get("subtitle") or {}).get("subtitles")) or []
+        for s in subs:
+            su = s.get("subtitle_url") or ""
+            if not su:
+                continue
+            if su.startswith("//"):
+                su = "https:" + su
+            body = rq.get(su, headers=_BILI_HDRS, timeout=20).json()
+            lines = [str(x.get("content") or "").strip() for x in (body.get("body") or [])]
+            lines = [l for l in lines if l]
+            if lines:
+                return _cjk_join(lines)
+    except Exception:
+        pass
+    return ""
+
+
+def _video_audio_b64(vurl):
+    """下载视频（≤80MB）→ ffmpeg 抽 16kHz 单声道 mp3（≤5 分钟）→ base64"""
+    ff = ffmpeg_path()
+    if not ff:
+        raise RuntimeError("服务器缺少 ffmpeg")
+    import subprocess as _sp
+    import tempfile as _tf
+    import base64 as _b64x
+    d = _tf.mkdtemp(prefix="vd_tr_")
+    raw = os.path.join(d, "in.mp4")
+    out = os.path.join(d, "out.mp3")
+    req = urllib.request.Request(vurl, headers=_upstream_headers(vurl))
+    total, cap = 0, 80 * 1024 * 1024
+    with urllib.request.urlopen(req, timeout=(15, 120)) as r, open(raw, "wb") as f:
+        while True:
+            chunk = r.read(262144)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > cap:
+                raise RuntimeError("视频太大，无法提取语音")
+            f.write(chunk)
+    p = _sp.run([ff, "-y", "-hide_banner", "-loglevel", "error", "-i", raw,
+                 "-vn", "-ac", "1", "-ar", "16000", "-b:a", "32k", "-t", "300", out],
+                capture_output=True, timeout=90)
+    if p.returncode != 0 or not os.path.exists(out) or os.path.getsize(out) < 1024:
+        raise RuntimeError("音频提取失败")
+    with open(out, "rb") as f:
+        data = f.read()
+    try:
+        os.remove(raw)
+    except Exception:
+        pass
+    if len(data) > 9 * 1024 * 1024:
+        raise RuntimeError("音频太长，无法识别")
+    return _b64x.b64encode(data).decode()
+
+
+def _audio_transcript(plat, audio_b64):
+    """平台 Gemini：音频 → 文字（只输出文案本身；无人声返回 NO_SPEECH）"""
+    prompt = ("请把这段音频中的语音完整转成文字（视频口播文案）。要求：\n"
+              "1. 只输出文案文字本身，按口语原样整理，不要添加标题、解释、备注或表情；\n"
+              "2. 按语义分段；\n"
+              "3. 如果音频里没有人说话，只输出：NO_SPEECH")
+    body = json.dumps({
+        "contents": [{"parts": [{"text": prompt},
+                                {"inline_data": {"mime_type": "audio/mp3", "data": audio_b64}}]}],
+        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 8192},
+    }, ensure_ascii=False).encode()
+    status, payload = _platform_request(plat, body)
+    if status < 200 or status >= 300:
+        detail = ""
+        try:
+            j = json.loads(payload.decode("utf-8", "ignore"))
+            detail = str((j.get("error") or {}).get("message") or "")[:160]
+        except Exception:
+            pass
+        raise RuntimeError("AI 返回 " + str(status) + ((": " + detail) if detail else ""))
+    d = json.loads(payload.decode("utf-8", "ignore"))
+    parts = ((d.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
+    return "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict)).strip()
+
+
+@app.post("/api/transcribe")
+def api_transcribe():
+    """视频文案提取：YouTube/B站先抓平台字幕；抖音/TikTok（及无字幕视频）走 AI 语音识别"""
+    d = request.get_json(silent=True) or {}
+    url = (d.get("url") or "").strip()
+    lang = _lang()
+    if not url:
+        return jsonify(error=_e("请输入视频链接", "Please enter a video link", lang)), 400
+    if BLOCK_RE.search(url):
+        return jsonify(error=_e("小红书/快手暂不支持文案提取", "Xiaohongshu/Kuaishou are not supported", lang)), 400
+
+    # 1) YouTube：直接抓（自动）字幕，不下载视频
+    if re.search(r"youtube\.com|youtu\.be", url, re.I):
+        try:
+            title, text, via, duration = _yt_caption_text(url)
+        except Exception as ex:
+            return jsonify(error=_friendly(str(ex), lang)), 502
+        if not text:
+            return jsonify(error=_e("该视频没有可用字幕，暂不支持提取",
+                                    "No captions available for this video", lang)), 502
+        return jsonify(type="transcript", title=title, text=text, via=via, duration=duration)
+
+    title, duration, vurl, text, via = "", None, "", "", ""
+    import requests as _rqb
+
+    # 2) B站：AI 字幕接口优先；没有 → 抽音频
+    if BILI_RE.search(url):
+        try:
+            m = re.search(r"BV[0-9A-Za-z]{10}", url)
+            if not m and "b23.tv" in url:
+                try:
+                    rr = _rqb.get(url, headers=_BILI_HDRS, timeout=15, allow_redirects=False)
+                    m = re.search(r"BV[0-9A-Za-z]{10}", rr.headers.get("Location") or "")
+                except Exception:
+                    pass
+            if not m:
+                return jsonify(error=_e("无法识别B站视频号，请使用完整的 bilibili.com 视频链接",
+                                        "Cannot extract BV id — use the full bilibili.com link", lang)), 400
+            bvid = m.group(0)
+            pl = _rqb.get(f"https://api.bilibili.com/x/player/pagelist?bvid={bvid}",
+                          headers=_BILI_HDRS, timeout=20).json()
+            if pl.get("code") != 0 or not pl.get("data"):
+                return jsonify(error=_e("视频不存在或已删除", "Video not found or deleted", lang)), 404
+            cid = pl["data"][0].get("cid")
+            title = (pl["data"][0].get("part") or bvid)[:80]
+            duration = pl["data"][0].get("duration")
+            text = _bili_sub_text(bvid, cid, _rqb)
+            if text:
+                return jsonify(type="transcript", title=title, text=text, via="字幕", duration=duration)
+            hj = _rqb.get(f"https://api.bilibili.com/x/player/playurl?bvid={bvid}&cid={cid}"
+                          "&qn=16&type=&otype=json&platform=html5&high_quality=1",
+                          headers=_BILI_HDRS, timeout=20).json()
+            if hj.get("code") == 0 and hj.get("data", {}).get("durl"):
+                vurl = hj["data"]["durl"][0].get("url") or ""
+                vurl = re.sub(r"&start=0(&end=\d+)?", "", vurl)   # 部分分片参数：整段下载
+            if not vurl:
+                return jsonify(error=_e("没有可用的音频源（可能为会员/地区限制视频）",
+                                        "No accessible audio stream (possibly premium/region-locked)", lang)), 404
+        except _BiliError as e:
+            return jsonify(error=_e(str(e), str(e), lang)), 400
+        except Exception:
+            return jsonify(error=_e("哔哩哔哩文案提取暂时不可用，请稍后重试",
+                                    "Bilibili transcript temporarily unavailable, retry later", lang)), 502
+    # 3) 抖音 / TikTok：tikwm 无水印直链 → 抽音频
+    elif DOUYIN_RE.search(url) or re.search(r"tiktok\.com", url, re.I):
+        tk = _tikwm_resolve(url)
+        if not tk or not (tk.get("direct") or {}).get("hd") and not (tk.get("direct") or {}).get("sd"):
+            return jsonify(error=_e("解析失败：视频可能已删除或解析源限流，请稍后重试",
+                                    "Parse failed: video may be deleted or source rate-limited", lang)), 502
+        dd = tk.get("direct") or {}
+        title = tk.get("title") or ""
+        duration = tk.get("duration")
+        vurl = dd.get("sd") or dd.get("hd") or dd.get("play") or dd.get("wm") or ""
+        if not vurl:
+            return jsonify(error=_e("没有可用的视频音频源", "No accessible audio source", lang)), 404
+    else:
+        return jsonify(error=_e("该站点暂不支持文案提取。支持：抖音 / TikTok / B站 / YouTube",
+                                "Transcript supports: douyin / TikTok / Bilibili / YouTube", lang)), 400
+
+    # 4) 共用：抽音频 → 平台 AI 语音转文字
+    plat = _studio_platform()
+    if not plat:
+        return jsonify(error=_e("语音识别还没开放（站长未配置 AI 服务）",
+                                "Speech recognition is not configured yet", lang)), 501
+    if plat["kind"] != "gemini":
+        return jsonify(error=_e("平台 AI 当前类型暂不支持语音识别，请站长配置 Gemini",
+                                "Current AI provider doesn't support audio — configure Gemini", lang)), 501
+    try:
+        audio_b64 = _video_audio_b64(vurl)
+        text = _audio_transcript(plat, audio_b64)
+    except RuntimeError as ex:
+        return jsonify(error=_e("提取失败：" + str(ex), "Transcript failed: " + str(ex), lang)), 502
+    except Exception as ex:
+        return jsonify(error=_e("提取失败：网络异常（" + type(ex).__name__ + "）",
+                                "Transcript failed: network error (" + type(ex).__name__ + ")", lang)), 502
+    if not text or "NO_SPEECH" in text:
+        return jsonify(error=_e("视频里没有人声说话，无法提取文案",
+                                "No speech found in this video", lang)), 404
+    return jsonify(type="transcript", title=title, text=text, via="AI 语音识别", duration=duration)
+
+
 def _bili_parse_impl(url, lang):
     import requests as _rq
     # bvid 提取；b23.tv 短链先无跳转拿 Location（b23.tv 本身未封锁 302）

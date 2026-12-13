@@ -157,10 +157,15 @@ textarea{width:100%;background:var(--panel);border:1px solid var(--border);borde
     <div class="modeseg">
       <button id="modeSingle" class="on" data-i18n="tabSingle">单链接解析</button>
       <button id="modeBatch" data-i18n="tabBatch">批量下载</button>
+      <button id="modeText" data-i18n="tabText">文案提取</button>
     </div>
     <div class="searchbar" id="singleBar">
       <input id="urlInput" data-i18n-ph="urlPh" placeholder="粘贴单个视频链接" autofocus>
       <button class="btn" id="btnGo" data-i18n="parse">解析下载</button>
+    </div>
+    <div id="textBar" class="searchbar" style="display:none">
+      <input id="textInput" data-i18n-ph="textPh" placeholder="粘贴视频链接，提取口播文案（抖音 / TikTok / B站 / YouTube）">
+      <button class="btn" id="btnTextGo" data-i18n="textGo">📝 提取文案</button>
     </div>
     <div id="batchBar" style="display:none">
       <textarea id="batchArea" rows="6" spellcheck="false" data-i18n-ph="batchPh"></textarea>
@@ -236,6 +241,11 @@ zh: {
   plTitle:"批量队列", batchDone:(q,f)=>`批量完成：成功 ${q}，失败 ${f}`,
   bOk:"✅ 已开始", bRun:"⏳ 下载中…", bErr:"❌ 失败",
   tabSingle:"单链接解析", tabBatch:"批量下载",
+  tabText:"文案提取",
+  textPh:"粘贴视频链接，提取口播文案（抖音 / TikTok / B站 / YouTube）",
+  textGo:"📝 提取文案", textBusy:"识别中…（约 10-40 秒）", textFail:"文案提取失败",
+  via:"方式", words:"字数", copyTxt:"📋 复制文案", saveTxt:"保存 TXT",
+  copied:"已复制到剪贴板 ✓",
   urlPh:"粘贴单个视频链接（YouTube / 抖音 / TikTok …）",
   batchPh:"每行粘贴一个视频链接（最多 50 条）",
   batchStart:"🚀 开始批量下载", batchHint:"一行一个 · 最多 50 条 · 需登录",
@@ -276,6 +286,11 @@ en: {
   plTitle:"Batch queue", batchDone:(q,f)=>`Batch done: ${q} ok, ${f} failed`,
   bOk:"✅ started", bRun:"⏳ downloading…", bErr:"❌ failed",
   tabSingle:"Single link", tabBatch:"Batch download",
+  tabText:"Transcript",
+  textPh:"Paste a video link to extract the spoken script (douyin / TikTok / Bilibili / YouTube)",
+  textGo:"📝 Extract transcript", textBusy:"Recognizing… (10-40s)", textFail:"Transcript failed",
+  via:"Method", words:"Words", copyTxt:"📋 Copy", saveTxt:"Save .txt",
+  copied:"Copied to clipboard ✓",
   urlPh:"Paste a single video link (YouTube / TikTok / douyin …)",
   batchPh:"One video link per line (up to 50)",
   batchStart:"🚀 Start batch", batchHint:"one per line · up to 50 · sign-in required",
@@ -524,16 +539,66 @@ function parseUrl(url){
   return parseOne(urls[0]);
 }
 
-/* ---------- 模式切换：单链接 / 批量（互不影响） ---------- */
+/* ---------- 模式切换：单链接 / 批量 / 文案提取（互不影响） ---------- */
 function setMode(m){
   $("#modeSingle").classList.toggle("on", m==="single");
   $("#modeBatch").classList.toggle("on", m==="batch");
+  $("#modeText").classList.toggle("on", m==="text");
   $("#singleBar").style.display = m==="single" ? "flex" : "none";
   $("#batchBar").style.display  = m==="batch" ? "block" : "none";
-  if(m==="single") $("#urlInput").focus(); else $("#batchArea").focus();
+  $("#textBar").style.display   = m==="text" ? "flex" : "none";
+  if(m==="single") $("#urlInput").focus();
+  else if(m==="text") $("#textInput").focus();
+  else $("#batchArea").focus();
 }
 $("#modeSingle").onclick = ()=>setMode("single");
 $("#modeBatch").onclick  = ()=>{ setMode("batch"); if(!(ME && ME.user)) openAuth(null, "register"); };
+$("#modeText").onclick   = ()=>setMode("text");
+
+/* ---------- 文案提取 ---------- */
+async function transcribe(){
+  const url = $("#textInput").value.trim();
+  if(!url) return toast(t("needUrl"), "err");
+  const btn = $("#btnTextGo");
+  btn.disabled = true; btn.innerHTML = '<span class="spin"></span> ' + t("textBusy");
+  $("#resultArea").innerHTML = "";
+  try{
+    const j = await api("/api/transcribe", {url});
+    const zh = LANG !== "en";
+    const words = (j.text.match(/[\u4e00-\u9fff]/g) || []).length + j.text.split(/\s+/).filter(Boolean).length;
+    $("#resultArea").innerHTML = `
+      <div class="panel">
+        <h3 style="font-size:16px;word-break:break-all">${esc(j.title || "—")}</h3>
+        <div class="vmeta">
+          <span class="tag">${esc(t("via"))} <b>${esc(j.via)}</b></span>
+          <span class="tag">${esc(t("words"))} <b>${words}</b></span>
+          ${j.duration?`<span class="tag">${esc(t("duration"))} <b>${fmtDur(j.duration)}</b></span>`:""}
+        </div>
+        <textarea id="ttext" readonly style="width:100%;min-height:230px;background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:14px;color:var(--text);font-size:14px;line-height:1.9;resize:vertical;font-family:inherit;margin-top:10px">${esc(j.text)}</textarea>
+        <div class="dl-bar" style="margin-top:12px">
+          <button class="btn" id="btnCopy">${esc(t("copyTxt"))}</button>
+          <button class="btn ghost" id="btnSaveTxt">⬇ ${esc(t("saveTxt"))}</button>
+        </div>
+      </div>`;
+    $("#btnCopy").onclick = async () => {
+      try{ await navigator.clipboard.writeText($("#ttext").value); }
+      catch(e){ $("#ttext").select(); document.execCommand("copy"); }
+      toast(t("copied"), "ok");
+    };
+    $("#btnSaveTxt").onclick = () => {
+      saveBlob(new Blob([$("#ttext").value], {type:"text/plain;charset=utf-8"}),
+               safeName(j.title || "transcript", 0) + ".txt");
+    };
+    toast(t("parseOk"), "ok");
+  }catch(e){
+    $("#resultArea").innerHTML = `<div class="panel"><div class="err-box">❌ ${esc(t("textFail"))}：${esc(e.message)}</div></div>`;
+  }finally{
+    btn.disabled = false; btn.textContent = t("textGo");
+    $("#resultArea").scrollIntoView({behavior:"smooth", block:"start"});
+  }
+}
+$("#btnTextGo").onclick = transcribe;
+$("#textInput").addEventListener("keydown", e=>{ if(e.key==="Enter") transcribe(); });
 
 function updateBatchCount(){
   const urls=[...new Set(($("#batchArea").value.match(/https?:\/\/[^\s,，;；'"<>]+/gi)||[]).map(x=>x.trim()))];

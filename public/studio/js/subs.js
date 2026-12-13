@@ -2,6 +2,7 @@
 // 识别用自己的 API Key，或走平台积分（见 aiprovider.js 的 transcribe）
 import { S, set, bus } from './bus.js';
 import { $, el, icon, clear, fmtClock, fmtRange, uid } from './util.js';
+import { t } from './i18n.js';
 import * as player from './player.js';
 import { range, touch } from './project.js';
 import { decodeRange, audioBufferToWav, rmsCurve } from './audio.js';

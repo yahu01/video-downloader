@@ -2,6 +2,7 @@
 // 模型由用户自己的 API Key 提供（见 aiprovider.js）；没有 Key 时拉片、探测、导出照常可用
 import { S, set, bus } from './bus.js';
 import { settings } from './settings.js';
+import { t } from './i18n.js';
 import { SHOT_COLUMNS, BRAND } from './config.js';
 import {
   $, el, icon, clear, fmtClock, fmtDur, fmtRange, stripExt, canvasToBlob, copyText, nextTick,

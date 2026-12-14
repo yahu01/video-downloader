@@ -643,12 +643,31 @@ function getFrameWorker() {
 function frameCall(type, payload) {
   return new Promise((resolve, reject) => {
     const id = ++frameSeq;
-    frameJobs.set(id, { resolve, reject });
+    let settled = false;
+    let watchdog = null;
+    const done = (ok, value) => {
+      if (settled) return;
+      settled = true;
+      if (watchdog) clearTimeout(watchdog);
+      ok ? resolve(value) : reject(value);
+    };
+    const stalled = () => {
+      if (settled) return;
+      frameJobs.delete(id);
+      try { frameWorker?.terminate(); } catch { /* ignore */ }
+      frameWorker = null;                  // 下次调用重建 worker
+      done(false, Object.assign(new Error('解码器没有响应'), { code: 'STALL' }));
+    };
+    frameJobs.set(id, {
+      resolve: (v) => done(true, v),
+      reject: (err) => done(false, err),
+    });
     try {
       getFrameWorker().postMessage({ id, type, ...payload });
+      watchdog = setTimeout(stalled, 12000);   // 单帧取帧不应超过 12 秒；卡死就回退 video 取帧
     } catch (err) {
       frameJobs.delete(id);
-      reject(err);
+      done(false, err);
     }
   });
 }

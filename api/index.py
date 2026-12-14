@@ -2269,6 +2269,36 @@ def home_page():
     return resp
 
 
+@app.get("/api/admin/diag")
+def admin_diag():
+    """诊断 YouTube 出口：直连 IP vs 代理出口 IP + 代理连通性（仅管理员）"""
+    gate = _admin_gate()
+    if gate:
+        return gate
+    out = {"direct": None, "proxy_exit": None, "proxy_error": None, "yt_via_proxy": None}
+    try:
+        out["direct"] = urllib.request.urlopen("https://api.ipify.org", timeout=20).read().decode()[:64]
+    except Exception as e:
+        out["direct"] = "err: " + type(e).__name__
+    p = _yt_proxy()
+    out["proxy"] = (p.split("@")[-1] if "@" in p else p) if p else None
+    if p:
+        ph = {"http": p, "https": p}
+        try:
+            import requests as _rqd
+            out["proxy_exit"] = _rqd.get("https://api.ipify.org", proxies=ph, timeout=25).text[:64]
+        except Exception as e:
+            out["proxy_error"] = (type(e).__name__ + ": " + str(e)[:160])
+        try:
+            import requests as _rqd
+            r = _rqd.get("https://www.youtube.com/", proxies=ph, timeout=25,
+                         headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0"})
+            out["yt_via_proxy"] = r.status_code
+        except Exception as e:
+            out["yt_via_proxy"] = type(e).__name__ + ": " + str(e)[:120]
+    return jsonify(**out)
+
+
 @app.get("/admin")
 def admin_page():
     return send_from_directory(os.path.join(os.path.dirname(__file__), "..", "public"), "admin.html")

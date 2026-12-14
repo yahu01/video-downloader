@@ -286,34 +286,55 @@ tr:hover td{background:rgba(59,130,246,.04)}
         <h2>拉片台积分</h2>
         <p class="desc">拆片 Studio 的「平台积分」：访客不用自己的 API Key 也能跑 AI，按截图张数扣积分（每张 1 分，纯文字问答 1 分；提交时预扣，失败原额返还）。保存后立即生效</p>
         <div class="card">
-          <h3>🤖 平台 AI</h3>
-          <div class="setRow">
-            <div><div class="t">接口类型</div><div class="d">Google Gemini 原生接口，或任意 OpenAI 兼容接口（通义千问 / 智谱 / DeepSeek / 硅基流动 / OpenRouter 等）。</div></div>
-            <select id="stKind" onchange="studioKindHint()">
-              <option value="gemini">Google Gemini</option>
-              <option value="openai">OpenAI 兼容接口</option>
-            </select>
+          <h3>🤖 平台 AI（可添加多个，自动故障切换）</h3>
+          <p class="desc" style="margin:-6px 0 6px">列表里排在最上面的「当前使用」；它失败或限流时自动换下一个，全程只扣一次积分。密钥只存在私有数据仓库，不下发给访客。</p>
+          <div id="stProviders"></div>
+          <div style="display:flex;gap:10px;margin:6px 0 4px;flex-wrap:wrap">
+            <button class="btnGhost" onclick="editProvider(null)">+ 添加平台</button>
           </div>
-          <div class="setRow">
-            <div><div class="t">接口地址</div><div class="d" id="stBaseHint"></div></div>
-            <input id="stBase" type="text" placeholder="https://…">
+          <div id="stEditor" style="display:none;border:1px solid var(--border);border-radius:12px;padding:14px 16px;margin-top:10px;background:var(--panel2)">
+            <h3 id="stEditorTitle" style="font-size:14px">编辑平台</h3>
+            <div class="setRow">
+              <div><div class="t">接口类型</div><div class="d" id="stBaseHint">选预设会自动填地址和模型，仍可手动改。</div></div>
+              <select id="stKind" onchange="studioKindHint()">
+                <option value="gemini">Google Gemini（原生）</option>
+                <option value="zhipu">智谱 GLM（OpenAI 兼容）</option>
+                <option value="openai">自定义 / OpenAI 兼容</option>
+              </select>
+            </div>
+            <div class="setRow">
+              <div><div class="t">显示名称</div><div class="d">只在后台列表里区分，访客看不到。</div></div>
+              <input id="stName" type="text" placeholder="例：Gemini 主力 / 智谱备用">
+            </div>
+            <div class="setRow">
+              <div><div class="t">接口地址</div><div class="d">必须以 https:// 开头（本机/局域网 http 仅本地版支持）。</div></div>
+              <input id="stBase" type="text" placeholder="https://…">
+            </div>
+            <div class="setRow">
+              <div><div class="t">模型名</div><div class="d">必须能看图（多模态）。费用由你承担，建议选便宜快速的。</div></div>
+              <input id="stModel" type="text" placeholder="gemini-3.5-flash-lite">
+            </div>
+            <div class="setRow">
+              <div><div class="t">API Key</div><div class="d" id="stKeyHint">留空 = 保持原 Key（只显示末 4 位）；新平台必须填。</div></div>
+              <input id="stKey" type="password" placeholder="留空 = 不修改" autocomplete="off">
+            </div>
+            <div class="setRow">
+              <div><div class="t">清除密钥</div><div class="d">勾选并保存后删除已保存的 Key。</div></div>
+              <input id="stClearKey" type="checkbox" style="width:auto">
+            </div>
+            <div class="setRow">
+              <div><div class="t">超时（秒）</div><div class="d">超过算失败，自动换下一个；全部失败积分返还。10–240。</div></div>
+              <input id="stTimeout" type="number" min="10" max="240">
+            </div>
+            <div style="display:flex;gap:10px;margin-top:14px;flex-wrap:wrap">
+              <button class="btn saveBtn" onclick="saveProvider()">保存平台</button>
+              <button class="btnGhost" onclick="testEditorProvider()">🔌 测试这个平台</button>
+              <button class="btnGhost" onclick="$('#stEditor').style.display='none'">收起</button>
+              <span id="stTest" style="font-size:12.5px;color:var(--muted);align-self:center"></span>
+            </div>
           </div>
-          <div class="setRow">
-            <div><div class="t">模型名</div><div class="d">必须是能看图的模型（多模态）。这项费用由站长承担，建议选便宜快速的。</div></div>
-            <input id="stModel" type="text" placeholder="gemini-2.5-flash">
-          </div>
-          <div class="setRow">
-            <div><div class="t">API Key</div><div class="d" id="stKeyHint">只存在私有数据仓库里，不会下发给访客，也不写日志。</div></div>
-            <input id="stKey" type="password" placeholder="留空 = 不修改" autocomplete="off">
-          </div>
-          <div class="setRow">
-            <div><div class="t">单次请求最长等待（秒）</div><div class="d">超过这个时间算失败，积分会返还给用户。10–240。</div></div>
-            <input id="stTimeout" type="number" min="10" max="240">
-          </div>
-          <div style="margin-top:18px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
-            <button class="btn saveBtn" onclick="saveStudio()">保存</button>
-            <button class="btnGhost" onclick="testStudio()">🔌 测试连接</button>
-            <span id="stTest" style="font-size:12.5px;color:var(--muted)"></span>
+          <div style="margin-top:14px">
+            <button class="btn saveBtn" onclick="saveStudio()">保存全局设置（赠送 / 充值 / 超时）</button>
           </div>
         </div>
         <div class="card">
@@ -728,37 +749,62 @@ $("#uSearch").addEventListener("keydown", e=>{ if(e.key==="Enter") loadUsers(); 
 
 /* ---------- 拉片台积分 ---------- */
 const ST_KINDS = {
-  gemini: { base: "https://generativelanguage.googleapis.com/v1beta", model: "gemini-2.5-flash",
-            hint: "Google Gemini 的接口地址，保持默认即可。Vercel 的节点可以直连。" },
+  gemini: { base: "https://generativelanguage.googleapis.com/v1beta", model: "gemini-3.5-flash-lite",
+            hint: "Google Gemini 原生接口，Vercel 节点可直连。" },
+  zhipu:  { base: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4.5v",
+            hint: "智谱 GLM（OpenAI 兼容）：按 OpenAI 格式调用，注意选择能看图的模型。" },
   openai: { base: "", model: "",
-            hint: "OpenAI 兼容接口的基址（一般以 /v1 结尾），例如 https://dashscope.aliyuncs.com/compatible-mode/v1 或 https://api.siliconflow.cn/v1。" },
+            hint: "任意 OpenAI 兼容接口：通义千问 / DeepSeek / 硅基流动 / OpenRouter / 自建服务，以 /v1 结尾。" },
 };
 let ST = {};
+let EDIT_ID = null;
 function studioKindHint(){
   const k = $("#stKind").value;
   $("#stBaseHint").textContent = ST_KINDS[k].hint;
   $("#stBase").placeholder = ST_KINDS[k].base || "https://…/v1";
   $("#stModel").placeholder = ST_KINDS[k].model || "模型名";
+  // 选预设时自动填地址/模型（手动改过的不强覆盖）
+  if(ST_KINDS[k].base && !$("#stBase").value.trim()) $("#stBase").value = ST_KINDS[k].base;
+  if(ST_KINDS[k].model && !$("#stModel").value.trim()) $("#stModel").value = ST_KINDS[k].model;
+}
+function newId(){
+  return 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+}
+function renderProviders(){
+  const box = $("#stProviders");
+  const list = ST.providers || [];
+  const active = ST.active_id || (list[0] && list[0].id);
+  if(!list.length){ box.innerHTML = '<p class="desc">还没有平台。点「+ 添加平台」开始。</p>'; return; }
+  box.innerHTML = list.map((p, i) => {
+    const on = p.id === active;
+    const badge = p.kind === 'gemini' ? 'Gemini' : (p.kind === 'zhipu' ? '智谱' : 'OpenAI 兼容');
+    return `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border:1px solid ${on?'var(--ok)':'var(--border)'};border-radius:10px;margin-bottom:8px;background:${on?'rgba(34,197,94,.06)':'transparent'}">
+      <div style="flex:1;min-width:180px">
+        <div style="font-weight:600">${esc(p.name || p.id)} ${on?'<span class="badge" style="color:var(--ok);border-color:#22c55e66">当前使用</span>':''}</div>
+        <div class="desc" style="margin:2px 0 0;font-size:12px">${esc(badge)} · ${esc(p.model || '?')} · ${esc((p.base_url || '').slice(0, 60))} · ${p.key_set ? '密钥 '+esc(p.key_hint) : '<span style="color:var(--err)">无密钥</span>'}</div>
+      </div>
+      ${on?'':`<button class="miniBtn mbPro" onclick="setActiveProvider('${esc(p.id)}')">设为当前</button>`}
+      <button class="miniBtn mbOff" onclick="editProvider('${esc(p.id)}')">编辑</button>
+      <button class="miniBtn mbOff" onclick="testProvider('${esc(p.id)}', this)">测试</button>
+      <button class="miniBtn mbDel" onclick="delProvider('${esc(p.id)}')">删除</button>
+    </div>`;
+  }).join('');
 }
 async function loadStudio(){
   try{
     const c = await api("/api/admin/config");
     ST = c.studio || {};
-    $("#stKind").value = ST.kind || "gemini";
-    $("#stBase").value = ST.base_url || "";
-    $("#stModel").value = ST.model || "";
-    $("#stKey").value = "";
-    $("#stKey").placeholder = ST.ai_key_set ? `已设置（${ST.ai_key_hint}）· 留空 = 不修改` : "sk-… / AIza…";
-    $("#stTimeout").value = ST.timeout ?? 150;
-    $("#stWelcomeOauth").value = ST.welcome_credits ?? 40;
-    $("#stWelcomeLocal").value = ST.welcome_local ?? 0;
     $("#stAsrBase").value = ST.asr_base_url || "";
     $("#stAsrModel").value = ST.asr_model || "";
     $("#stAsrKey").value = "";
-    $("#stAsrKey").placeholder = ST.asr_key_set ? `已设置（${ST.asr_key_hint}）· 留空 = 不修改` : "留空 = 沿用上面的平台 Key";
+    $("#stAsrKey").placeholder = ST.asr_key_set ? `已设置（${ST.asr_key_hint}）· 留空 = 不修改` : "留空 = 沿用平台的 Key";
     $("#stPrice").value = ST.topup_price || "";
     $("#stNote").value = ST.topup_note || "";
     $("#stImage").value = ST.topup_image || "";
+    $("#stWelcomeOauth").value = ST.welcome_credits ?? 40;
+    $("#stWelcomeLocal").value = ST.welcome_local ?? 0;
+    $("#stTest").textContent = "";
+    renderProviders();
     const g = c.google || {}, h = c.github || {};
     $("#stGoogleId").value = g.client_id || "";
     $("#stGoogleSecret").value = "";
@@ -770,17 +816,88 @@ async function loadStudio(){
     $("#stGithubSecret").value = "";
     $("#stGithubHint").textContent = "回调地址：" + location.origin + "/oauth/github/callback（在 GitHub App 的 Callback URL 里登记；子域名也要各加一条）";
     $("#stGithubSecHint").textContent = h.secret_set ? `已设置（${h.secret_hint}）· 留空 = 不修改` : "留空 = 不修改";
-    $("#stTest").textContent = "";
-    studioKindHint();
   }catch(e){ toast(e.message, false); }
+}
+function editProvider(id){
+  EDIT_ID = id;
+  const p = (ST.providers || []).find(x => x.id === id) || {};
+  $("#stEditorTitle").textContent = id ? '编辑平台：' + (p.name || p.id) : '添加新平台';
+  // 智谱是 openai 兼容，用 zhipu 预设只是为了方便填地址/模型
+  let kind = p.kind || 'gemini';
+  if(kind === 'openai' && (p.base_url || '').includes('bigmodel')) kind = 'zhipu';
+  $("#stKind").value = kind;
+  $("#stName").value = p.name || '';
+  $("#stBase").value = p.base_url || '';
+  $("#stModel").value = p.model || '';
+  $("#stKey").value = '';
+  $("#stClearKey").checked = false;
+  $("#stTimeout").value = p.timeout || 150;
+  $("#stKeyHint").textContent = id && p.key_set ? '已设置（' + p.key_hint + '）· 留空 = 保持原 Key' : '新平台必须填 API Key。';
+  $("#stTest").textContent = '';
+  studioKindHint();
+  $("#stEditor").style.display = 'block';
+}
+function draftFromEditor(){
+  const k = $("#stKind").value;
+  return { id: EDIT_ID || newId(), name: $("#stName").value.trim(), kind: k === 'gemini' ? 'gemini' : 'openai',
+           base_url: $("#stBase").value.trim(), model: $("#stModel").value.trim(),
+           ai_key: $("#stKey").value.trim(), timeout: Math.min(240, Math.max(10, parseInt($("#stTimeout").value||'150',10))),
+           clear_key: $("#stClearKey").checked };
+}
+async function saveProvider(){
+  const d = draftFromEditor();
+  if(!d.name) return toast('请填显示名称', false);
+  if(!d.base_url || !d.model) return toast('请填接口地址和模型', false);
+  if(!d.id) return toast('内部错误：没有 id', false);
+  const list = (ST.providers || []).filter(p => p.id !== d.id);
+  const old = (ST.providers || []).find(p => p.id === d.id) || {};
+  const item = { ...d };
+  if(!item.ai_key && old.ai_key && !item.clear_key) item.ai_key = old.ai_key;   // 前端不回传旧 Key，留空由后端保留也行
+  list.push(item);
+  if(!ST.active_id || ST.active_id === d.id) ST.active_id = d.id;
+  try{
+    await api("/api/admin/config", {studio: {providers: list, active_id: ST.active_id}});
+    toast('平台已保存，立即生效');
+    $("#stEditor").style.display = 'none';
+    await loadStudio();
+  }catch(e){ toast(e.message, false); }
+}
+function setActiveProvider(id){
+  ST.active_id = id;
+  api("/api/admin/config", {studio: {active_id: id}}).then(() => { toast('已切换当前平台'); loadStudio(); }).catch(e => toast(e.message, false));
+}
+function delProvider(id){
+  const p = (ST.providers || []).find(x => x.id === id);
+  if(!p || !confirm('确定删除平台「' + (p.name || p.id) + '」？')) return;
+  const list = (ST.providers || []).filter(x => x.id !== id);
+  let active = ST.active_id;
+  if(active === id) active = list.length ? list[0].id : '';
+  api("/api/admin/config", {studio: {providers: list, active_id: active}}).then(() => { toast('已删除'); loadStudio(); }).catch(e => toast(e.message, false));
+}
+async function testProvider(id, btn){
+  const out = $("#stTest");
+  out.textContent = '测试中…'; out.style.color = 'var(--muted)';
+  if(btn) btn.disabled = true;
+  try{
+    const r = await api("/api/admin/studio/test", {id: id});
+    out.textContent = `✅ ${r.name || id} 连接成功（${r.model}）："${r.text}"`; out.style.color = 'var(--ok)';
+  }catch(e){
+    out.textContent = '❌ ' + e.message; out.style.color = 'var(--err)';
+  }finally{ if(btn) btn.disabled = false; }
+}
+async function testEditorProvider(){
+  const out = $("#stTest");
+  out.textContent = '测试中…'; out.style.color = 'var(--muted)';
+  const d = draftFromEditor();
+  if(!d.base_url || !d.model) return toast('请填接口地址和模型', false);
+  try{
+    const r = await api("/api/admin/studio/test", {id: d.id, draft: d});
+    out.textContent = `✅ 连接成功（${r.model}）："${r.text}"`; out.style.color = 'var(--ok)';
+  }catch(e){ out.textContent = '❌ ' + e.message; out.style.color = 'var(--err)'; }
 }
 async function saveStudio(){
   const num = (id, dflt) => { const v = parseInt(($(id).value || "").trim(), 10); return Number.isFinite(v) ? v : dflt; };
   const s = {
-    kind: $("#stKind").value,
-    base_url: $("#stBase").value.trim(),
-    model: $("#stModel").value.trim(),
-    timeout: Math.min(240, Math.max(10, num("#stTimeout", 150))),
     welcome_credits: Math.max(0, num("#stWelcomeOauth", 40)),
     welcome_local: Math.max(0, num("#stWelcomeLocal", 0)),
     asr_base_url: $("#stAsrBase").value.trim(),
@@ -789,33 +906,19 @@ async function saveStudio(){
     topup_note: $("#stNote").value.trim(),
     topup_image: $("#stImage").value.trim(),
   };
-  if($("#stKey").value.trim()) s.ai_key = $("#stKey").value.trim();          // 留空 = 保持原样
   if($("#stAsrKey").value.trim()) s.asr_key = $("#stAsrKey").value.trim();
   try{
     await api("/api/admin/config", {studio: s});
-    toast("拉片台设置已保存，立即生效");
-    loadStudio();
-    refreshDash();
+    toast("全局设置已保存");
+    loadStudio(); refreshDash();
   }catch(e){ toast(e.message, false); }
 }
-async function testStudio(){
-  const out = $("#stTest");
-  out.textContent = "测试中…"; out.style.color = "var(--muted)";
-  // 测试用的是已保存的配置：表单里有没保存的改动时先提醒保存
-  const dirty = $("#stKey").value.trim()
-    || $("#stBase").value.trim() !== (ST.base_url || "")
-    || $("#stModel").value.trim() !== (ST.model || "")
-    || $("#stKind").value !== (ST.kind || "gemini");
-  if(dirty){
-    out.textContent = "表单有未保存的改动：测试用的是已保存的配置，请先点「保存」"; out.style.color = "var(--warn)";
-    return;
-  }
-  try{
-    const r = await api("/api/admin/studio/test", {});
-    out.textContent = `✅ 连接成功（${r.model}）："${r.text}"`; out.style.color = "var(--ok)";
-  }catch(e){
-    out.textContent = "❌ " + e.message; out.style.color = "var(--err)";
-  }
+// 兼容旧调用（老书签/其它入口）：有编辑器时测试编辑器，否则测试当前
+function testStudio(){
+  if($("#stEditor").style.display === 'block') return testEditorProvider();
+  const active = ST.active_id || (ST.providers || [])[0]?.id;
+  if(active) return testProvider(active);
+  toast('还没有平台', false);
 }
 async function saveOauth(){
   const gid = $("#stGoogleId").value.trim(), gs = $("#stGoogleSecret").value.trim();

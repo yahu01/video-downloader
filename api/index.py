@@ -32,6 +32,7 @@ STUDIO_AI_HOSTS = {
 STUDIO_AI_MAX_BODY = 32 * 1024 * 1024
 STUDIO_AI_HEADERS = {"content-type", "authorization", "x-goog-api-key", "accept"}
 import base64
+import copy
 
 
 def _err(message, code, status, **extra):
@@ -89,22 +90,48 @@ def _usable(payload, kind):
         return False
 
 
-def _studio_platform():
-    """平台 AI 的完整可用配置（含密钥，仅服务器内部用）；没配好返回 None"""
-    c = _studio_cfg()
-    key = str(c.get("ai_key") or "").strip()
-    kind = str(c.get("kind") or "gemini").strip().lower()
+def _norm_provider(p):
+    """规范化一个 provider 配置；返回含密钥的内部 dict，不完整返回 None"""
+    if not isinstance(p, dict):
+        return None
+    key = str(p.get("ai_key") or "").strip()
+    kind = str(p.get("kind") or "gemini").strip().lower()
     if kind not in ("gemini", "openai"):
         kind = "openai"
-    base = str(c.get("base_url") or "").strip().rstrip("/")
-    model = str(c.get("model") or "").strip()
+    base = str(p.get("base_url") or "").strip().rstrip("/")
+    model = str(p.get("model") or "").strip()
     if not (key and base.startswith("https://") and model):
         return None
     try:
-        timeout = min(240, max(10, int(float(c.get("timeout") or 150))))
+        timeout = min(240, max(10, int(float(p.get("timeout") or 150))))
     except (TypeError, ValueError):
         timeout = 150
-    return {"key": key, "kind": kind, "base": base, "model": model, "timeout": timeout}
+    return {"id": str(p.get("id") or ""), "name": str(p.get("name") or kind), "key": key,
+            "kind": kind, "base": base, "model": model, "timeout": timeout}
+
+
+def _studio_platforms():
+    """返回当前可用的所有 provider（active 排第一，其余按配置顺序），兼容旧的扁平配置"""
+    c = _studio_cfg()
+    raw = c.get("providers")
+    if not isinstance(raw, list) or not raw:
+        one = _norm_provider({"id": "default", "name": "平台 AI", **c})
+        return [one] if one else []
+    out = []
+    for p in raw:
+        n = _norm_provider(p)
+        if n:
+            out.append(n)
+    active = str(c.get("active_id") or "")
+    if active:
+        out.sort(key=lambda x: x["id"] != active)
+    return out
+
+
+def _studio_platform():
+    """当前生效的单个 provider（caps / transcribe / 兼容旧代码用）"""
+    ps = _studio_platforms()
+    return ps[0] if ps else None
 
 
 def _platform_request(plat, body):
@@ -140,9 +167,10 @@ def _studio_refund(uid, rid, cost, why):
 
 
 def _studio_platform_relay(headers, body):
-    plat = _studio_platform()
-    if not plat:
+    plats = _studio_platforms()
+    if not plats:
         return _err("平台 AI 还没开放：可以在「偏好设置 › AI」里改用自己的 API Key", "NO_PLATFORM_KEY", 501)
+    plat = plats[0]
     uid = session.get("uid")
     prof = _find_user(uid) if uid else None
     if uid and not prof:
@@ -157,7 +185,8 @@ def _studio_platform_relay(headers, body):
     for k, v in headers.items():
         if k.lower() == "content-type":
             ctype = str(v).lower()
-    up_headers, url = {}, ""
+    up_headers, url, asr_model = {}, "", ""
+    parsed_obj = None
     if ctype.startswith("multipart/form-data"):
         # 语音识别（whisper 兼容接口）：文件原样转发，模型名以平台配置为准
         c = _studio_cfg()
@@ -165,13 +194,7 @@ def _studio_platform_relay(headers, body):
         if not asr_base.startswith("https://"):
             return _err("平台的语音识别还没开放：可以在「偏好设置 › 智能字幕」里填自己的 API Key",
                         "NO_PLATFORM_ASR", 501)
-        model = str(c.get("asr_model") or "").strip()
-        if model:
-            body = re.sub(rb'(name="model"\r\n\r\n)[^\r\n]*',
-                          lambda m: m.group(1) + model.encode(), body, count=1)
-        url = asr_base + "/audio/transcriptions"
-        up_headers = {"Authorization": "Bearer " + (str(c.get("asr_key") or "").strip() or plat["key"]),
-                      "Content-Type": ctype}
+        asr_model = str(c.get("asr_model") or "").strip()
         kind, cost, note = "asr", 1, "语音识别"
     else:
         try:
@@ -179,16 +202,17 @@ def _studio_platform_relay(headers, body):
         except Exception:
             return _err("请求内容不是合法的 JSON", "BAD_BODY", 400)
         # 请求体的格式必须与平台当前的服务商类型一致（前端按 /api/studio/me 下发的类型拼请求）
-        if not isinstance(obj, dict) or not isinstance(obj.get("contents" if plat["kind"] == "gemini" else "messages"), list):
+        if not isinstance(obj, dict):
+            return _err("请求内容不是合法的 JSON", "BAD_BODY", 400)
+        # 至少能匹配某一个 provider 的请求格式（Gemini contents / OpenAI messages）
+        if not any(isinstance(obj.get("contents" if p["kind"] == "gemini" else "messages"), list) for p in plats):
             return _err("平台 AI 配置已更新，请重试", "PLATFORM_CHANGED", 409)
+        parsed_obj = obj
         images, audios = _count_media(obj)
         cost = images + audios or 1            # 每张图 / 每段音频 1 积分；纯文字问答 1 积分
         note = (f"{images} 张图" if images else "") + (" · " if images and audios else "") + (f"{audios} 段音频" if audios else "")
         note = note or "文字问答"
-        if plat["kind"] == "openai":
-            obj["model"] = plat["model"]        # 模型以平台配置为准，访客改不了
-            body = json.dumps(obj, ensure_ascii=False).encode()
-        kind = plat["kind"]
+        kind = "chat"
 
     # ---- 预扣（提交时扣，失败原额返还）----
     rid = _secrets.token_hex(8)
@@ -214,33 +238,55 @@ def _studio_platform_relay(headers, body):
         session.pop("uid", None)
         return _err("平台 AI 需要登录后使用", "LOGIN_REQUIRED", 401)
 
-    # ---- 调上游；任何失败都把预扣的积分还回去 ----
-    try:
+    # ---- 调上游：active 失败就自动换下一个；预扣只做一次，全失败才返还一次 ----
+    why = "AI 服务没有响应"
+
+    def provider_body(p):
+        """按每个 provider 的接口类型重建请求体（不同 kind 格式不同）"""
         if kind == "asr":
-            req = urllib.request.Request(url, data=body, headers=up_headers, method="POST")
-            with urllib.request.urlopen(req, timeout=plat["timeout"]) as r:
-                status, payload = r.status, r.read(16 * 1024 * 1024)
-        else:
-            status, payload = _platform_request(plat, body)
-    except urllib.error.HTTPError as e:
-        detail = ""
+            b = body
+            if asr_model:
+                b = re.sub(rb'(name="model"\r\n\r\n)[^\r\n]*',
+                           lambda m: m.group(1) + asr_model.encode(), b, count=1)
+            h = {"Authorization": "Bearer " + (str(c.get("asr_key") or "").strip() or p["key"]),
+                 "Content-Type": ctype}
+            return b, h
+        if kind == "chat":
+            obj = copy.deepcopy(parsed_obj)
+            if p["kind"] == "gemini":
+                if not isinstance(obj.get("contents"), list):
+                    return None, None
+                return json.dumps(obj, ensure_ascii=False).encode(), None
+            if not isinstance(obj.get("messages"), list):
+                return None, None
+            obj["model"] = p["model"]              # 模型以平台配置为准
+            return json.dumps(obj, ensure_ascii=False).encode(), None
+        return None, None
+
+    for p in plats:
+        b, h = provider_body(p)
+        if b is None:                              # 请求格式不匹配（例如平台切换了类型）：跳过，不扣费
+            continue
         try:
-            j = json.loads((e.read(65536) or b"{}").decode("utf-8"))
-            detail = str(j.get("error", {}).get("message", "") if isinstance(j.get("error"), dict) else (j.get("message") or ""))
-        except Exception:
-            pass
-        why = f"AI 服务返回 {e.code}"
-        resp = _err(why + (f"：{detail[:160]}" if detail else "") + "（积分已返还）", "UPSTREAM", 502)
-    except Exception as e:
-        why = "AI 服务没有响应"
-        resp = _err(why + f"（{type(e).__name__}，积分已返还）", "UPSTREAM", 502)
-    else:
-        if 200 <= status < 300 and _usable(payload, kind):
+            if kind == "asr":
+                req = urllib.request.Request(asr_base.rstrip("/") + "/audio/transcriptions", data=b, headers=h, method="POST")
+                with urllib.request.urlopen(req, timeout=p["timeout"]) as r:
+                    status, payload = r.status, r.read(16 * 1024 * 1024)
+            else:
+                status, payload = _platform_request(p, b)
+        except urllib.error.HTTPError as e:
+            detail = _upstream_detail(e.read(65536))
+            why = f"{p['name']} 返回 {e.code}" + (f"：{detail[:120]}" if detail else "")
+            continue
+        except Exception as e:
+            why = f"{p['name']} 没有响应（{type(e).__name__}）"
+            continue
+        if 200 <= status < 300 and _usable(payload, "gemini" if (kind == "chat" and p["kind"] == "gemini") else ("asr" if kind == "asr" else "openai")):
             resp = Response(payload, status=status, mimetype="application/json")
             resp.headers["X-Studio-Credits"] = str(balance)
             return resp
-        why = "AI 服务没有返回内容" if 200 <= status < 300 else f"AI 服务返回 {status}"
-        resp = _err(why + "（积分已返还）", "UPSTREAM", 502)
+        why = f"{p['name']} 没有返回内容" if 200 <= status < 300 else f"{p['name']} 返回 {status}"
+    resp = _err(why + "（已尝试全部平台，积分已返还）", "UPSTREAM", 502)
     bal = _studio_refund(uid, rid, cost, why)
     resp.headers["X-Studio-Credits"] = str(balance if bal is None else bal)
     return resp
@@ -2091,6 +2137,20 @@ def _studio_admin_view():
         v = str(c.get(k) or "")
         out[k + "_set"] = bool(v)
         out[k + "_hint"] = ("…" + v[-4:]) if len(v) > 8 else ""
+    raw = c.get("providers")
+    views = []
+    if isinstance(raw, list):
+        for p in raw:
+            if not isinstance(p, dict):
+                continue
+            k = str(p.get("ai_key") or "")
+            views.append({"id": str(p.get("id") or ""), "name": str(p.get("name") or ""),
+                          "kind": str(p.get("kind") or "gemini"),
+                          "base_url": str(p.get("base_url") or ""), "model": str(p.get("model") or ""),
+                          "timeout": int(p.get("timeout") or 150),
+                          "key_set": bool(k), "key_hint": ("…" + k[-4:]) if len(k) > 8 else ""})
+    out["providers"] = views
+    out["active_id"] = str(c.get("active_id") or "")
     return out
 
 
@@ -2133,7 +2193,19 @@ def admin_studio_test():
     gate = _admin_gate()
     if gate:
         return gate
-    plat = _studio_platform()
+    body = request.get_json(silent=True) or {}
+    pid = str(body.get("id") or "")
+    draft = body.get("draft") if isinstance(body.get("draft"), dict) else None
+    plat = None
+    if draft:
+        merged = dict(draft)
+        if pid:
+            old = next((p for p in (_studio_cfg().get("providers") or []) if isinstance(p, dict) and str(p.get("id") or "") == pid), {})
+            if not str(merged.get("ai_key") or "").strip() and old.get("ai_key"):
+                merged["ai_key"] = old["ai_key"]      # 草稿没填密钥 → 用已保存的
+        plat = _norm_provider(merged)
+    else:
+        plat = next((p for p in _studio_platforms() if p["id"] == pid), None) if pid else _studio_platform()
     if not plat:
         return jsonify(ok=False, error="平台 AI 还没配置完整：需要 API Key、接口地址和模型名"), 400
     if plat["kind"] == "gemini":
@@ -2228,6 +2300,46 @@ def admin_config_set():
                     sc[k] = str(s[k]).strip()[:400]       # 填了才改；留空 = 保持原样
                 elif s.get("clear_" + k):
                     sc.pop(k, None)
+            # 多 provider 列表：每个的 id/name/kind/base/model/timeout 都取提交值；
+            # 密钥留空 = 保留旧值（按 id 找），填了才替换；clear_key 显式删除
+            raw = s.get("providers")
+            if isinstance(raw, list):
+                old = {str(p.get("id") or ""): p for p in (sc.get("providers") or []) if isinstance(p, dict)}
+                newlist, seen = [], set()
+                for item in raw:
+                    if not isinstance(item, dict):
+                        continue
+                    pid = str(item.get("id") or "").strip()[:60]
+                    if not pid or pid in seen:
+                        continue
+                    seen.add(pid)
+                    prev = old.get(pid, {})
+                    pn = {"id": pid,
+                          "name": str(item.get("name") or prev.get("name") or pid)[:60],
+                          "kind": "gemini" if item.get("kind") == "gemini" else "openai",
+                          "base_url": str(item.get("base_url") or prev.get("base_url") or "")[:200].rstrip("/"),
+                          "model": str(item.get("model") or prev.get("model") or "")[:80]}
+                    try:
+                        pn["timeout"] = min(240, max(10, int(float(item.get("timeout") or prev.get("timeout") or 150))))
+                    except (TypeError, ValueError):
+                        pn["timeout"] = 150
+                    key = str(item.get("ai_key") or "").strip()
+                    if key:
+                        pn["ai_key"] = key[:400]
+                    elif prev.get("ai_key") and not item.get("clear_key"):
+                        pn["ai_key"] = prev["ai_key"]
+                    newlist.append(pn)
+                sc["providers"] = newlist
+                active = str(s.get("active_id") or "")
+                if active not in seen:
+                    active = newlist[0]["id"] if newlist else ""
+                sc["active_id"] = active
+                # 镜像 active 到扁平字段，caps / _studio_platform 兼容路径不用改
+                cur = next((p for p in newlist if p["id"] == active), None)
+                if cur:
+                    sc.update({"kind": cur["kind"], "base_url": cur["base_url"],
+                               "model": cur["model"], "ai_key": cur.get("ai_key", ""),
+                               "timeout": cur["timeout"]})
         for prov in ("google", "github"):
             if isinstance(d.get(prov), dict):
                 pc = d[prov]

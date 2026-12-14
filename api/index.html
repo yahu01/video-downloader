@@ -3,9 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Video Downloader · 万能视频下载（国际版）</title>
+<title>万能视频下载 - 抖音/TikTok/B站视频去水印下载 · 视频文案提取</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%93%A5%3C/text%3E%3C/svg%3E">
-<meta name="description" content="Download videos from YouTube, TikTok, Twitter and 1000+ sites. Pick resolution, batch download. 支持上千站点视频解析下载。">
+<meta name="description" content="免费在线视频下载工具：抖音去水印下载、TikTok 无水印下载、B站视频下载，支持批量下载与视频文案提取（口播稿一键导出 TXT）。无需安装 App，粘贴链接即可。">
+<meta name="keywords" content="抖音去水印,抖音视频下载,TikTok下载,无水印下载,B站视频下载,视频文案提取,口播稿提取,批量下载视频,短视频下载工具">
+<link rel="canonical" href="https://thecode.top/">
 <style>
 :root{--bg:#0a0e16;--panel:rgba(255,255,255,.045);--panel2:rgba(255,255,255,.07);
   --border:rgba(255,255,255,.09);--text:#e7ecf5;--muted:#8b94a7;
@@ -64,6 +66,14 @@ header{display:flex;align-items:center;gap:14px;padding:20px 0 6px}
 .searchbar input{flex:1;background:var(--panel);border:1px solid var(--border);border-radius:14px;
   padding:14px 18px;color:var(--text);font-size:15px;outline:none;min-width:0}
 .searchbar input:focus{border-color:rgba(109,94,252,.6)}
+/* SEO 内容区块：移动端友好排版 */
+.seoBox{max-width:720px;margin:34px auto 0;padding:22px 24px;background:var(--panel);
+  border:1px solid var(--border);border-radius:var(--radius);color:var(--muted);font-size:13.5px;line-height:1.9}
+.seoBox h2{font-size:16px;color:var(--text);margin-bottom:12px}
+.seoBox h3{font-size:14px;color:var(--text);margin:16px 0 8px}
+.seoBox strong{color:var(--text);font-weight:600}
+.seoBox ul{padding-left:20px;margin:8px 0}
+.seoBox li{margin:4px 0}
 .btn{border:none;border-radius:14px;padding:14px 24px;font-size:15px;font-weight:600;cursor:pointer;
   color:#fff;background:linear-gradient(135deg,var(--accent),#8b5cf6);white-space:nowrap}
 .btn:disabled{opacity:.55;cursor:not-allowed}
@@ -153,7 +163,7 @@ textarea{width:100%;background:var(--panel);border:1px solid var(--border);borde
 
   <div class="hero">
     <h1><span data-i18n="hero1a">粘贴链接，</span><span data-i18n="hero1b">一键下载</span></h1>
-    <p data-i18n="heroP">YouTube · TikTok · Twitter/X · Instagram · Vimeo 等 1000+ 站点 · 分辨率任选 · 浏览器直接下载</p>
+    <p data-i18n="heroP">抖音 · TikTok · B站 · YouTube 视频去水印下载，支持批量下载与视频文案提取</p>
     <div class="modeseg">
       <button id="modeSingle" class="on" data-i18n="tabSingle">单链接解析</button>
       <button id="modeBatch" data-i18n="tabBatch">批量下载</button>
@@ -177,11 +187,27 @@ textarea{width:100%;background:var(--panel);border:1px solid var(--border);borde
       </div>
     </div>
     <div class="platRow">
-      <span class="plat">YouTube</span><span class="plat">TikTok</span><span class="plat">Twitter / X</span>
-      <span class="plat">Instagram</span><span class="plat">Facebook</span><span class="plat">Vimeo</span>
-      <span class="plat">Twitch</span><span class="plat">SoundCloud</span><span class="plat">Douyin 抖音</span>
+      <span class="plat">抖音 Douyin</span><span class="plat">TikTok</span><span class="plat">哔哩哔哩 B站</span>
+      <span class="plat">YouTube</span>
       <span class="plat more" data-i18n="platMore">等 1000+ 站点</span>
     </div>
+
+    <!-- SEO：给搜索引擎看的功能与常见问题说明（不影响页面交互） -->
+    <section class="seoBox">
+      <h2>免费在线视频下载工具 — 无需安装 App</h2>
+      <p>万能视频下载支持<strong>抖音去水印下载</strong>、<strong>TikTok 无水印下载</strong>、<strong>B站视频下载</strong>（720P 高清），以及 YouTube 等上千个站点。粘贴视频链接即可一键保存 MP4 到手机或电脑，无需注册、完全免费。</p>
+      <ul>
+        <li><strong>抖音视频去水印：</strong>粘贴抖音分享链接，一键下载无水印高清视频，支持保存音频 MP3。</li>
+        <li><strong>TikTok 无水印下载：</strong>支持 TikTok 链接解析，去除水印保存原画质视频。</li>
+        <li><strong>B站视频下载：</strong>支持 bilibili.com 与 b23.tv 短链接，最高 720P。</li>
+        <li><strong>批量下载：</strong>一次粘贴多个链接，自动逐条下载并打包成 ZIP（需登录）。</li>
+        <li><strong>视频文案提取：</strong>把视频口播内容转成文字，一键复制或导出 TXT，做自媒体二创必备。</li>
+      </ul>
+      <h3>常见问题</h3>
+      <p><strong>下载的视频有水印吗？</strong>抖音和 TikTok 默认提供无水印高清源，B站为官方清晰度。</p>
+      <p><strong>需要安装软件吗？</strong>不需要，全部在浏览器完成，手机和电脑都能用。</p>
+      <p><strong>视频文案提取支持哪些平台？</strong>抖音、TikTok、B站、YouTube，识别结果可一键复制。</p>
+    </section>
   </div>
 
   <div id="adSlot" style="display:none;margin-top:18px"></div>
@@ -226,7 +252,7 @@ const I18N = {
 zh: {
   title:"万能视频下载站 · 国际版", brand:"万能视频下载站", brandSub:"INTERNATIONAL · CLOUD EDITION",
   hero1a:"粘贴链接，", hero1b:"一键下载",
-  heroP:"YouTube · TikTok · Twitter/X · Instagram · Vimeo 等 1000+ 站点 · 分辨率任选 · 浏览器直接下载",
+  heroP:"抖音 · TikTok · B站 · YouTube 视频去水印下载，支持批量下载与视频文案提取",
   urlPh:"粘贴视频链接；多个链接（空格分隔）将按最佳画质逐个下载",
   parse:"解析下载", parsing:"解析中…",
   needUrl:"请先粘贴视频链接",
@@ -271,7 +297,7 @@ zh: {
 en: {
   title:"Video Downloader · International", brand:"Video Downloader", brandSub:"INTERNATIONAL · CLOUD EDITION",
   hero1a:"Paste a link, ", hero1b:"download instantly",
-  heroP:"YouTube · TikTok · Twitter/X · Instagram · Vimeo and 1000+ sites · pick resolution · saves straight to your browser",
+  heroP:"Douyin · TikTok · Bilibili video downloads without watermark, plus batch mode and transcript extraction",
   urlPh:"Paste a video link; multiple links (space separated) download at best quality",
   parse:"Download", parsing:"Parsing…",
   needUrl:"Paste a video link first",

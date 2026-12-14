@@ -294,22 +294,31 @@ PRICE = float(os.environ.get("PRICE", "9.9"))          # 预留（Vercel 版第�
 PRICE = round(PRICE, 2)
 
 _COOKIES_FILE = None
+_COOKIES_SIG = None
 _DOUYIN_CF = None
 
 
 def cookies_file():
-    """COOKIES 环境变量（Netscape cookies.txt 内容）写 /tmp 临时文件，缓解 YouTube 数据中心 IP 风控"""
-    global _COOKIES_FILE
-    if _COOKIES_FILE is None:
-        raw = os.environ.get("COOKIES", "").strip()
-        if raw:
-            import tempfile
-            _COOKIES_FILE = os.path.join(tempfile.gettempdir(), "yt.cookies")
-            with open(_COOKIES_FILE, "w", encoding="utf-8") as fh:
-                fh.write(raw.replace(chr(92) + "n", chr(10)))
-        else:
-            _COOKIES_FILE = ""
-    return _COOKIES_FILE
+    """YouTube cookie：优先 COOKIES 环境变量；其次后台「系统信息」里粘贴的 yt_cookies 配置。
+    写 /tmp 临时文件供 yt-dlp 使用；内容变化时自动重写（配置保存后立即生效）。"""
+    global _COOKIES_FILE, _COOKIES_SIG
+    raw = os.environ.get("COOKIES", "").strip()
+    if not raw:
+        try:
+            raw = str(data_config().get("yt_cookies") or "").strip()
+        except Exception:
+            raw = ""
+    if not raw:
+        return ""
+    sig = _hashlib.sha256(raw.encode("utf-8", "ignore")).hexdigest()[:16]
+    if _COOKIES_FILE and sig == _COOKIES_SIG and os.path.exists(_COOKIES_FILE):
+        return _COOKIES_FILE
+    import tempfile
+    path = os.path.join(tempfile.gettempdir(), "yt.cookies")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(raw.replace(chr(92) + "n", chr(10)))
+    _COOKIES_FILE, _COOKIES_SIG = path, sig
+    return path
 NLCH2 = chr(10)
 
 
@@ -1971,8 +1980,10 @@ def admin_data():
 
 
 def _yt_cookie_status():
-    """解析 COOKIES 环境变量里的 Netscape cookie，报告 YouTube 会话有效期"""
+    """解析 YouTube cookie（环境变量或后台配置）里的 Netscape cookie，报告会话有效期"""
     raw = os.environ.get("COOKIES", "").strip()
+    if not raw:
+        raw = str(data_config().get("yt_cookies") or "").strip()
     if not raw:
         return {"configured": False, "days_left": None, "expires": None}
     exp = 0
@@ -2141,8 +2152,10 @@ def admin_config_set():
     if gate:
         return gate
     d = request.get_json(silent=True) or {}
+    _CK_RESET = False
 
     def apply(dd):
+        nonlocal _CK_RESET
         c = dd.setdefault("config", {})
         if "paid_required" in d:
             c["paid_required"] = bool(d.get("paid_required"))
@@ -2165,6 +2178,14 @@ def admin_config_set():
                 "image": str(a.get("image") or "")[:300],
                 "button": str(a.get("button") or "")[:20],
             }
+        if "yt_cookies" in d:
+            # YouTube 登录 cookie（Chrome 扩展导出的 cookies.txt 原文）；空串 = 清除
+            val = str(d.get("yt_cookies") or "").strip()
+            if val:
+                c["yt_cookies"] = val[:400000]
+            else:
+                c.pop("yt_cookies", None)
+            _CK_RESET = True
         if isinstance(d.get("studio"), dict):
             s = d["studio"]
             sc = c.setdefault("studio", {})
@@ -2199,6 +2220,9 @@ def admin_config_set():
     except Exception as e:
         print(f"ADMIN CONFIG SAVE FAILED: {e}", flush=True)
         return jsonify(error="保存失败：数据存储暂时不可用，请稍后重试"), 503
+    if _CK_RESET:
+        _COOKIES_FILE = None   # 保存成功才重置缓存，下次解析重写临时文件
+        _COOKIES_SIG = None
     return jsonify(ok=True)
 
 

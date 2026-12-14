@@ -242,6 +242,17 @@ tr:hover td{background:rgba(59,130,246,.04)}
             <div class="distRow" style="margin-top:12px"><div class="lbl"><span>🔑 YouTube Cookie</span><b id="ckState">检查中…</b></div>
               <div class="track"><div class="fill fPro" id="ckBar" style="width:0"></div></div></div>
             <p class="desc" id="ckHint" style="margin:8px 0 0">—</p>
+            <div style="margin-top:12px;border-top:1px dashed var(--border);padding-top:12px">
+              <p class="desc" style="margin:0 0 8px"><b>更新 Cookie：</b>Chrome 装扩展 <b>Get cookies.txt LOCALLY</b> → 登录 youtube.com → 点扩展 Export → 全选复制下面框 → 保存</p>
+              <textarea id="ytCkText" rows="5" spellcheck="false" placeholder="# Netscape HTTP Cookie File
+.youtube.com	TRUE	/	…"
+                style="width:100%;background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:10px;color:var(--text);font-size:11.5px;font-family:monospace;resize:vertical"></textarea>
+              <div style="display:flex;gap:10px;margin-top:8px;align-items:center">
+                <button class="btn small" id="btnYtCk">保存 Cookie</button>
+                <button class="btn small ghost" id="btnYtCkClear">清除</button>
+                <span id="ytCkMsg" style="font-size:12px;color:var(--muted)"></span>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -606,9 +617,22 @@ function drawCookie(ck){
   const col = d < 7 ? "var(--err)" : (d < 14 ? "var(--warn)" : "var(--ok)");
   el.style.color = col;
   bar.style.width = Math.max(5, Math.min(100, d / 2)) + "%";
-  hint.textContent = d < 14
-    ? "⚠️ 即将过期：YouTube 下载可能很快失效，请重新导出 cookie 更新 COOKIES 环境变量。"
+    hint.textContent = d < 14
+    ? "⚠️ 即将过期：YouTube 下载可能很快失效，请重新导出 cookie 更新。"
     : "状态正常。失效时 YouTube 下载会报“需登录”，届时重新导出替换即可。";
+}
+
+async function saveYtCookie(clear){
+  const v = clear ? "" : $("#ytCkText").value.trim();
+  if(!clear && !v) return toast("先粘贴 cookies.txt 的内容", false);
+  if(!clear && !/#HttpOnly_|\.youtube\.com/i.test(v)) return toast("内容不像 cookies.txt（应含 .youtube.com 行），请检查", false);
+  try{
+    await api("/api/admin/config", {yt_cookies: v});
+    $("#ytCkMsg").textContent = clear ? "已清除" : "已保存 ✓（立即生效）";
+    $("#ytCkText").value = "";
+    toast(clear ? "YouTube Cookie 已清除" : "YouTube Cookie 已更新 ✓");
+    refreshDash();
+  }catch(e){ toast(e.message, false); }
 }
 
 function drawDist(){
@@ -872,6 +896,8 @@ async function saveAd(){
 }
 
 /* ---------- 启动 ---------- */
+$("#btnYtCk").onclick = ()=>saveYtCookie(false);
+$("#btnYtCkClear").onclick = ()=>saveYtCookie(true);
 async function boot(){
   loadCaptcha();
   try{

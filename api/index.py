@@ -2296,6 +2296,19 @@ def admin_diag():
             out["yt_via_proxy"] = r.status_code
         except Exception as e:
             out["yt_via_proxy"] = type(e).__name__ + ": " + str(e)[:120]
+        # 用与 /api/parse 完全相同的参数跑一次 yt-dlp，返回原始报错（只给管理员看）
+        try:
+            opts = {"quiet": True, "no_warnings": True, "noplaylist": True, "skip_download": True,
+                    "proxy": p}
+            cf = cookies_file()
+            if cf:
+                opts["cookiefile"] = cf
+                opts.update(_yt_runtime_opts())
+            with yt_dlp.YoutubeDL(opts) as y:
+                info = y.extract_info("https://youtu.be/6mQZ6_fLMK8", download=False)
+            out["yt_parse_debug"] = "OK title=%r fmts=%d" % ((info.get("title") or "")[:50], len(info.get("formats") or []))
+        except Exception as e:
+            out["yt_parse_debug"] = str(e)[:500]
     return jsonify(**out)
 
 

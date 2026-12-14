@@ -2328,6 +2328,11 @@ def admin_config_set():
                         pn["ai_key"] = key[:400]
                     elif prev.get("ai_key") and not item.get("clear_key"):
                         pn["ai_key"] = prev["ai_key"]
+                    elif not item.get("clear_key") and pn["base_url"] == str(sc.get("base_url") or "").rstrip("/") and pn["model"] == str(sc.get("model") or ""):
+                        # 新建的 provider 若就是当前的扁平配置（地址+模型一致），继承旧 Key
+                        # 这样从单平台升级到多平台时，即使前端没回传 Key，也不会把 Key 弄丢
+                        if sc.get("ai_key"):
+                            pn["ai_key"] = sc["ai_key"]
                     newlist.append(pn)
                 sc["providers"] = newlist
                 active = str(s.get("active_id") or "")

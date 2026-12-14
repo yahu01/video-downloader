@@ -38,22 +38,46 @@ function getWorker() {
 function call(type, payload, { onProgress, signal } = {}) {
   return new Promise((resolve, reject) => {
     const id = ++seq;
+    let settled = false;
+    let watchdog = null;
+    const done = (ok, value) => {
+      if (settled) return;
+      settled = true;
+      if (watchdog) clearTimeout(watchdog);
+      signal?.removeEventListener('abort', onAbort);
+      ok ? resolve(value) : reject(value);
+    };
     const onAbort = () => {
-      if (!jobs.has(id)) return;
+      if (settled) return;
       try { worker?.postMessage({ type: 'cancel', id }); } catch { /* ignore */ }
+      done(false, abortError());
     };
     jobs.set(id, {
-      resolve: (v) => { signal?.removeEventListener('abort', onAbort); resolve(v); },
-      reject: (err) => { signal?.removeEventListener('abort', onAbort); reject(err); },
-      onProgress,
+      resolve: (v) => done(true, v),
+      reject: (err) => done(false, err),
+      onProgress: (msg) => {
+        // 有进度就说明解码器还活着，续一次看门狗（最长 25 秒不出帧才算卡死）
+        if (watchdog) { clearTimeout(watchdog); watchdog = setTimeout(stalled, 25000); }
+        onProgress?.(msg);
+      },
     });
+    const stalled = () => {
+      if (settled) return;
+      console.warn('媒体 worker 卡住，终止并回退兼容模式');
+      jobs.delete(id);
+      try { worker?.terminate(); } catch { /* ignore */ }
+      worker = null;                       // 下次调用重建 worker
+      done(false, Object.assign(new Error('解码器没有响应'), { code: 'STALL' }));
+    };
     signal?.addEventListener('abort', onAbort, { once: true });
     if (signal?.aborted) return onAbort();
+    // 探测整片可能很久：这里只盯「连续不出进度」的时间，不限制总时长
+    watchdog = setTimeout(stalled, 25000);
     try {
       getWorker().postMessage({ id, type, ...payload });
     } catch (err) {
       jobs.delete(id);
-      reject(err);
+      done(false, err);
     }
   });
 }

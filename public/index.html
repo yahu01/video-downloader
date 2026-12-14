@@ -706,10 +706,18 @@ function renderThirdparty(v){
         ${mk("hd", LANG==="zh"?"⬇ 下载无水印高清":"⬇ HD no-watermark", "mp4")}
         ${mk("wm", LANG==="zh"?"⬇ 带水印":"⬇ Watermarked", "mp4")}
         ${mk("mp3", LANG==="zh"?"🎵 音频 MP3":"🎵 Audio MP3", "mp3")}
+        <button class="btn small ghost" onclick="quickTranscribe(this.dataset.u)" data-u="${esc(v.webpage_url || $("#urlInput").value)}">📝 ${esc(t("tabText"))}</button>
       </div>
       ${bitBtns?`<div class="dl-bar" style="margin-top:10px"><span style="font-size:13px;color:var(--muted)">码率:</span> ${bitBtns}</div>`:""}
     </div>`;
   $("#resultArea .panel").classList.add("flash");
+}
+
+/* 从解析结果卡片一键切到文案提取 */
+function quickTranscribe(u){
+  setMode("text");
+  $("#textInput").value = u || $("#urlInput").value || "";
+  transcribe();
 }
 
 function render(v){
@@ -752,6 +760,7 @@ function render(v){
           ${auds.length?`<option value="ba">${t("optAudio")}</option>`:""}
         </select>
         <button class="btn" id="btnDl">⬇ ${esc(t("dlSel"))}</button>
+        <button class="btn small ghost" onclick="quickTranscribe(this.dataset.u)" data-u="${esc(v.webpage_url || $("#urlInput").value)}">📝 ${esc(t("tabText"))}</button>
         <span style="color:var(--muted);font-size:12.5px" id="dlPick"></span>
       </div>
     </div>`;

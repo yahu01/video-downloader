@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /oauth
+Disallow: /api
+
+Sitemap: https://dl.thecode.top/sitemap.xml
+Sitemap: https://studio.thecode.top/sitemap-studio.xml

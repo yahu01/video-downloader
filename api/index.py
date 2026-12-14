@@ -322,6 +322,22 @@ def cookies_file():
 NLCH2 = chr(10)
 
 
+def _yt_proxy():
+    """YouTube 专用出口代理：PROXY_URL 环境变量优先，其次后台 yt_proxy 配置。
+    住宅 IP 过谷歌「确认不是机器人」风控；只用于 YouTube 相关请求，不影响其他站点直连。"""
+    p = os.environ.get("PROXY_URL", "").strip()
+    if not p:
+        try:
+            p = str(data_config().get("yt_proxy") or "").strip()
+        except Exception:
+            p = ""
+    return p
+
+
+def _is_yt(url):
+    return bool(re.search(r"youtube\.com|youtu\.be|googlevideo\.com", url or "", re.I))
+
+
 _FF = None
 
 
@@ -1354,9 +1370,9 @@ def api_parse():
         except Exception:
             pass
 
-    # proxy="" = 强制直连（绕开用户机器的系统代理，如 Clash）；需要代理时设环境变量 PROXY_URL
+    # proxy 仅作用于 YouTube（走后台配置的住宅代理过谷歌风控）；其余站点强制直连（绕开系统代理）
     opts = {"quiet": True, "no_warnings": True, "noplaylist": True, "skip_download": True,
-            "proxy": os.environ.get("PROXY_URL", "")}
+            "proxy": _yt_proxy() if _is_yt(url) else ""}
     if DOUYIN_RE.search(url):
         cf = douyin_cookie_file()
         if cf:
@@ -1474,7 +1490,7 @@ def _yt_caption_text(url):
     """YouTube：抓手动字幕 → 自动字幕（原语言优先，其次翻译表）→ (标题, 文本, 方式, 时长)"""
     opts = {"quiet": True, "no_warnings": True, "noplaylist": True, "skip_download": True,
             "writeautomaticsub": True, "subtitleslangs": _YT_SUB_LANGS,
-            "proxy": os.environ.get("PROXY_URL", "")}
+            "proxy": _yt_proxy()}
     cf = cookies_file()
     if cf:
         opts["cookiefile"] = cf
@@ -1776,9 +1792,9 @@ def _e(zh, en, lang):
 
 # ---------------- 流式下载（serverless 核心：边下边传） ----------------
 
-def _rq_proxy():
-    """requests 转发时的代理（PROXY_URL 环境变量，默认直连）"""
-    p = os.environ.get("PROXY_URL", "")
+def _rq_proxy(url=None):
+    """requests 转发时的代理：仅 YouTube 流走后台配置的代理，其余站点直连"""
+    p = _yt_proxy() if (url is None or _is_yt(url)) else ""
     return {"http": p, "https": p} if p else None
 
 
@@ -2023,7 +2039,7 @@ def admin_stats():
                 used -= delta
     return jsonify(total=total, paid=paid, github=gh, google=google, local=local, today=today,
                    credits_granted=granted, credits_used=used,
-                   cookie=_yt_cookie_status())
+                   cookie=_yt_cookie_status(), yt_proxy=bool(_yt_proxy()))
 
 
 @app.post("/api/admin/user/paid")
@@ -2178,6 +2194,13 @@ def admin_config_set():
                 "image": str(a.get("image") or "")[:300],
                 "button": str(a.get("button") or "")[:20],
             }
+        if "yt_proxy" in d:
+            # YouTube 出口代理（住宅 IP），如 http://user:pass@host:port；空串 = 清除
+            val = str(d.get("yt_proxy") or "").strip()
+            if val and val.startswith(("http://", "https://", "socks5://")):
+                c["yt_proxy"] = val[:300]
+            elif val == "":
+                c.pop("yt_proxy", None)
         if "yt_cookies" in d:
             # YouTube 登录 cookie（Chrome 扩展导出的 cookies.txt 原文）；空串 = 清除
             val = str(d.get("yt_cookies") or "").strip()
@@ -2357,7 +2380,7 @@ def _download_impl():
         return jsonify(error=_e("该国内站点在云部署版暂不支持", "Domestic sites unsupported", 400)), 400
 
     ff = ffmpeg_path()
-    proxy = os.environ.get("PROXY_URL", "")
+    proxy = _yt_proxy() if _is_yt(url) else ""
     base = [sys.executable, "-m", "yt_dlp", "--ignore-config", "--no-warnings",
             "--no-playlist", "--proxy", proxy]
     # Vercel 依赖不在默认 site-packages：把当前进程的 yt_dlp 路径传给子进程
@@ -2407,7 +2430,7 @@ def _download_impl():
 
     if kind == "plain":
         def gen():
-            with _rq.get(src, headers=headers, stream=True, timeout=(10, 300), proxies=_rq_proxy()) as up:
+            with _rq.get(src, headers=headers, stream=True, timeout=(10, 300), proxies=_rq_proxy(src)) as up:
                 up.raise_for_status()
                 for chunk in up.iter_content(65536):
                     if chunk:
@@ -2442,7 +2465,7 @@ def _download_impl():
             "-f", "mp4", "pipe:1"]
     try:
         penv = dict(os.environ)
-        _px = os.environ.get("PROXY_URL", "")
+        _px = _yt_proxy() if _is_yt(vurl) else ""
         if _px:
             penv["http_proxy"] = penv["https_proxy"] = _px
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=penv)

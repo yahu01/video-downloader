@@ -252,6 +252,12 @@ tr:hover td{background:rgba(59,130,246,.04)}
                 <button class="btn small ghost" id="btnYtCkClear">清除</button>
                 <span id="ytCkMsg" style="font-size:12px;color:var(--muted)"></span>
               </div>
+              <p class="desc" style="margin:12px 0 6px"><b>出口代理</b>（YouTube 仍报「需登录验证」时配置，填住宅代理）· 状态：<b id="proxyState">-</b></p>
+              <div style="display:flex;gap:10px;align-items:center">
+                <input id="ytProxyText" placeholder="http://user:pass@host:port（填 clear 清除）"
+                  style="flex:1;background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:9px 12px;color:var(--text);font-size:12.5px;font-family:monospace;outline:none">
+                <button class="btn small" id="btnYtProxy">保存代理</button>
+              </div>
             </div>
           </div>
         </div>
@@ -563,6 +569,8 @@ async function refreshDash(){
     $("#paidState").textContent = s.paid_required ? "已开启" : "未开启";
     $("#priceState").textContent = s.price ?? 9.9;
     drawCookie(s.cookie);
+    $("#proxyState").textContent = s.yt_proxy ? "已配置 ✓" : "未配置";
+    $("#proxyState").style.color = s.yt_proxy ? "var(--ok)" : "var(--muted)";
   }catch(e){}
   try{
     const d = await api("/api/admin/data");
@@ -896,8 +904,19 @@ async function saveAd(){
 }
 
 /* ---------- 启动 ---------- */
+async function saveYtProxy(){
+  const v = $("#ytProxyText").value.trim();
+  if(!v) return toast("先填代理地址（clear = 清除）", false);
+  try{
+    await api("/api/admin/config", {yt_proxy: v.toLowerCase() === "clear" ? "" : v});
+    $("#ytProxyText").value = "";
+    toast(v.toLowerCase() === "clear" ? "代理已清除" : "代理已保存 ✓");
+    refreshDash();
+  }catch(e){ toast(e.message, false); }
+}
 $("#btnYtCk").onclick = ()=>saveYtCookie(false);
 $("#btnYtCkClear").onclick = ()=>saveYtCookie(true);
+$("#btnYtProxy").onclick = saveYtProxy;
 async function boot(){
   loadCaptcha();
   try{

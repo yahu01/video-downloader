@@ -161,6 +161,15 @@ bus.on('auth:credits', () => syncAccountRow());
 // 其它模块通过事件总线打开偏好设置（账号弹窗里的「改用我的 API Key」等）
 bus.on('openSettings', (tab) => openSettings(tab));
 
+const ANALYSIS_PRESETS = [
+  ['商业广告', '以商业广告导演视角，强调布光、产品呈现与节奏，输出可直接用于提案的表达。'],
+  ['电影长片', '以电影导演与摄影指导视角，强调镜头语言、叙事功能、光线与氛围。'],
+  ['短视频', '以短视频创作者视角，强调节奏、开头钩子、情绪点与完播率导向。'],
+  ['纪录片', '以纪录片导演视角，强调真实感、自然光、现场调度与人物关系。'],
+  ['音乐 MV', '以 MV 导演视角，强调音乐卡点、视觉冲击与风格化造型。'],
+  ['电商带货', '以带货视频视角，强调卖点展示、口播节奏与转化设计。'],
+];
+
 function pageAI(rebuild) {
   const style = el('textarea', { rows: 3, placeholder: '例如：以商业广告导演视角，强调布光与机位' });
   const plat = auth.caps?.platform || { enabled: false };
@@ -204,9 +213,25 @@ function pageAI(rebuild) {
       ? [el('p', { class: 'hint', style: 'margin:-4px 2px 12px' }, t('正在使用平台积分：下面的服务商设置暂不使用，改用自己的 Key 就把上面的开关关掉。'))]
       : []),
     ...providerBlock('chat', rebuild),
+    const presetSel = el('select', { class: 'ghost-btn xs', title: '分析预设' },
+      el('option', { value: '', text: t('选择预设…') }),
+      ...ANALYSIS_PRESETS.map(([name]) => el('option', { value: name, text: name })));
+    presetSel.addEventListener('change', () => {
+      const hit = ANALYSIS_PRESETS.find(([name]) => name === presetSel.value);
+      if (!hit) return;
+      const applyPreset = () => { style.value = hit[1]; saveSettings({ ai: { style: hit[1] } }); presetSel.value = ''; };
+      if (style.value.trim() && style.value.trim() !== hit[1]) {
+        confirmDialog({ title: t('覆盖分析指令'), message: t('当前已有自定义分析指令，会被预设覆盖。继续吗？'), okText: t('覆盖') }).then((ok) => { if (ok) applyPreset(); });
+      } else applyPreset();
+    });
     group('分析',
       rowEl('AI 可填写的列', '单镜 / 批量分析时让 AI 写哪些字段；分镜表「列设置」里也能改',
         el('div', { class: 'row', style: 'flex-wrap:wrap;gap:12px;justify-content:flex-end' }, ...checks)),
+      rowEl('单镜截图帧数', '固定帧数控制积分消耗；自适应按镜头长短取 1–3 帧',
+        selectEl([['auto', '自适应（1–3 帧）'], ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => [String(n), `固定 ${n} 帧`])],
+          String(settings.ai.shotFrames ?? 'auto'), (v) => saveSettings({ ai: { shotFrames: v } }))),
+      rowEl('分析预设', '常用的分析视角，选中即填入下面的指令框',
+        el('div', { class: 'row', style: 'justify-content:flex-end' }, presetSel)),
       rowEl('分析指令', '只影响分析的侧重点，留空用默认', style),
     ),
   ];

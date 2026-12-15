@@ -325,6 +325,22 @@ export function resetSpeed() {
 }
 
 // 循环：优先入出点选区，否则当前镜头
+export function setVolume(v) {
+  video.volume = Math.min(1, Math.max(0, v));
+  video.muted = video.volume === 0;
+  return video.volume;
+}
+
+export function setMuted(m) {
+  video.muted = !!m;
+  return video.muted;
+}
+
+export function toggleMute() {
+  video.muted = !video.muted;
+  return video.muted;
+}
+
 export function toggleLoop(force) {
   const p = S.project;
   if (!p) return;

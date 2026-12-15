@@ -209,6 +209,31 @@ export function initShell() {
   $('bn-help').addEventListener('click', () => acts.help());
   $('bn-library').addEventListener('click', () => acts.library());
   $('bn-export').addEventListener('click', (e) => acts.exportMenu(e.currentTarget));
+
+  // 音量 / 静音（记忆在设置里）
+  const vol = $('vol-slider');
+  const muteBtn = $('btn-mute');
+  const syncMuteUI = () => {
+    muteBtn.innerHTML = settings.muted || settings.volume === 0
+      ? '<svg class="i"><use href="#i-mute"/></svg>'
+      : '<svg class="i"><use href="#i-volume"/></svg>';
+    vol.value = String(settings.muted ? 0 : settings.volume);
+  };
+  player.setVolume(settings.muted ? 0 : settings.volume);
+  player.setMuted(!!settings.muted);
+  syncMuteUI();
+  vol.addEventListener('input', () => {
+    settings.volume = Number(vol.value);
+    settings.muted = settings.volume === 0;
+    player.setVolume(settings.volume);
+    player.setMuted(settings.muted);
+    syncMuteUI();
+  });
+  muteBtn.addEventListener('click', () => {
+    settings.muted = !settings.muted;
+    player.setMuted(settings.muted);
+    syncMuteUI();
+  });
   $('bn-lang').addEventListener('click', () => acts.toggleLang());
   bus.on('change:lang', () => { $('bn-lang').textContent = acts.nextLangLabel(); });
 

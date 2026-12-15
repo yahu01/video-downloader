@@ -19,7 +19,13 @@ import { openSettings } from './dialogs.js';
 const FIELDS = SHOT_COLUMNS.filter((c) => c.ai);
 const LABEL = Object.fromEntries(SHOT_COLUMNS.map((c) => [c.key, c.label]));
 // 本镜预计消耗的积分：与 analyzeShot 的截图数一致（<1.2s 取 1 帧，<4s 取 2 帧，其余 3 帧）
-const shotCost = (shot) => (!shot ? 0 : (shot.end - shot.start) < 1.2 ? 1 : (shot.end - shot.start) < 4 ? 2 : 3);
+const shotCost = (shot) => {
+  if (!shot) return 0;
+  const fixed = parseInt(settings.ai.shotFrames, 10);
+  if (Number.isFinite(fixed) && fixed >= 1) return Math.min(8, fixed);
+  const dur = shot.end - shot.start;
+  return dur < 1.2 ? 1 : dur < 4 ? 2 : 3;
+};
 const costHint = (n) => ` · ${t('预计')} ${n} ${t('积分')}`;
 const batchCost = () => shotsOf().filter((s) => !shotMeta(s.key)?.aiDone).reduce((sum, s) => sum + shotCost(s), 0);
 const SPEC = {
@@ -62,7 +68,10 @@ export async function analyzeShot(shot, { force = false, signal } = {}) {
   if (!fields.length) throw new Error('没有可由 AI 填写的列：在分镜表右上「列设置 › AI 可填写」里勾选');
   if (!force && shotMeta(shot.key)?.aiDone) return null;
   const dur = shot.end - shot.start;
-  const marks = dur < 1.2 ? [0.5] : dur < 4 ? [0.25, 0.75] : [0.12, 0.5, 0.88];
+  const fixed = parseInt(settings.ai.shotFrames, 10);
+  const marks = Number.isFinite(fixed) && fixed >= 1
+    ? Array.from({ length: Math.min(8, fixed) }, (_, i) => (i + 0.5) / Math.min(8, fixed))
+    : dur < 1.2 ? [0.5] : dur < 4 ? [0.25, 0.75] : [0.12, 0.5, 0.88];
   const parts = [{
     type: 'text',
     text: `这是影片里的一个镜头：第 ${shot.index} 镜，时长 ${dur.toFixed(1)} 秒，时间 ${fmtRange(shot.start, shot.end)}。` +

@@ -469,4 +469,13 @@ setDictionary({
   '导入工程备份（.cutgo）…': 'Import project backup (.cutgo)…',
   '本地工程比备份新。确定用备份文件': 'The local project is newer than the backup. Overwrite it with',
   '里的进度覆盖当前工程吗？': 'from the backup file?',
+  // ---- 分析预设 / 音量 ----
+  '选择预设…': 'Pick a preset…',
+  '分析预设': 'Analysis presets',
+  '常用的分析视角，选中即填入下面的指令框': 'Common analysis perspectives; picking one fills the instruction box below',
+  '覆盖分析指令': 'Overwrite instruction',
+  '当前已有自定义分析指令，会被预设覆盖。继续吗？': 'You already have a custom instruction — it will be replaced by the preset. Continue?',
+  '覆盖': 'Overwrite',
+  '单镜截图帧数': 'Frames per shot',
+  '固定帧数控制积分消耗；自适应按镜头长短取 1–3 帧': 'Fixed frames cap credit usage; auto picks 1–3 frames by shot length',
 });

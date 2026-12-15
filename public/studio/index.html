@@ -224,6 +224,8 @@ for (const level of ['warn', 'error']) {
               <button data-act="slow">−</button><span id="speed-val">1.0x</span><button data-act="fast">＋</button>
             </div>
             <button data-act="loop" id="btn-loop" title="循环当前镜头 / 选区 (P)"><svg class="i"><use href="#i-loop"/></svg></button>
+            <button id="btn-mute" class="icon-btn" title="静音 / 取消静音"><svg class="i"><use href="#i-volume"/></svg></button>
+            <input id="vol-slider" type="range" min="0" max="1" step="0.05" title="音量">
             <button data-act="zoom" title="画面缩放 (Z)"><svg class="i"><use href="#i-zoom-in"/></svg></button>
             <button data-act="aids" title="画面辅助 · 示波 / 伪色 / 黑白"><svg class="i"><use href="#i-eye"/></svg></button>
             <button data-act="marker" title="添加标记 (M)"><svg class="i"><use href="#i-flag"/></svg></button>
@@ -257,6 +259,12 @@ for (const level of ['warn', 'error']) {
           </div>
           <div id="deck-tools-table" class="deck-tools" hidden>
             <label class="check"><input type="checkbox" id="chk-thumbs" checked> 画面</label>
+            <select id="sel-table-filter" class="ghost-btn xs" title="筛选镜头">
+              <option value="all">全部镜头</option>
+              <option value="fav">已收藏</option>
+              <option value="ai">已分析</option>
+              <option value="todo">未分析</option>
+            </select>
             <span class="spacer"></span>
             <button id="btn-cols" class="ghost-btn xs" title="列设置"><svg class="i"><use href="#i-settings"/></svg>列设置</button>
             <button id="btn-open-canvas" class="ghost-btn xs"><svg class="i"><use href="#i-frame"/></svg>画布中打开</button>

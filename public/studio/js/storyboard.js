@@ -130,15 +130,30 @@ export function renderTable() {
   if (!p) return;
   const showThumb = settings.tableThumbs;
   const cols = COLS.filter((c) => settings.columns[c.key]);
+  let shots = shotsOf(p);
+  const filter = settings.tableFilter || 'all';
+  if (filter === 'fav') shots = shots.filter((s) => metaOf(s.key).favorite);
+  else if (filter === 'ai') shots = shots.filter((s) => metaOf(s.key).content);
+  else if (filter === 'todo') shots = shots.filter((s) => !metaOf(s.key).content);
   table.tHead.append(el('tr', {},
     el('th', { text: '镜号' }),
     showThumb ? el('th', { text: '画面' }) : null,
     el('th', { text: '时间码' }),
     ...cols.map((c) => el('th', { text: c.label }))));
   const frag = document.createDocumentFragment();
-  for (const shot of shotsOf(p)) frag.append(row(shot, showThumb, cols));
+  for (const shot of shots) frag.append(row(shot, showThumb, cols));
   tbody.append(frag);
   syncSelection();
+}
+
+// 筛选切换
+const filterSel = $('sel-table-filter');
+if (filterSel) {
+  filterSel.value = settings.tableFilter || 'all';
+  filterSel.addEventListener('change', () => {
+    saveSettings({ tableFilter: filterSel.value });
+    if (!editing) renderTable();
+  });
 }
 
 function syncSelection() {

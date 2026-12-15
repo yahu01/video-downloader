@@ -325,8 +325,10 @@ export function resetSpeed() {
 }
 
 // 循环：优先入出点选区，否则当前镜头
+// 音量 / 静音（video 不在 DOM 里也能控制；非法值兜底为 1）
 export function setVolume(v) {
-  video.volume = Math.min(1, Math.max(0, v));
+  const n = Number(v);
+  video.volume = Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 1;
   video.muted = video.volume === 0;
   return video.volume;
 }

@@ -726,3 +726,19 @@ input[type="checkbox"], input[type="range"] { accent-color: var(--acc); margin: 
 .switch.disabled { opacity: 0.4; cursor: not-allowed; }
 .topup-box { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; display: flex; flex-direction: column; gap: 4px; }
 .topup-ways { margin: 6px 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; line-height: 1.6; }
+
+/* ---------- 工程保存位置 ---------- */
+.save-dialog { display: flex; flex-direction: column; gap: 10px; min-width: 380px; }
+.save-file { margin: 0; font-size: 13px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.save-opt { display: flex; gap: 12px; align-items: flex-start; border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; cursor: pointer; transition: border-color .15s, background .15s; }
+.save-opt:hover { border-color: var(--acc-soft); }
+.save-opt.on { border-color: var(--acc); background: var(--acc-soft); }
+.save-opt.disabled { opacity: .45; cursor: not-allowed; }
+.save-dot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line); margin-top: 3px; flex: none; transition: border-color .15s, box-shadow .15s; }
+.save-opt.on .save-dot { border-color: var(--acc); background: var(--acc); box-shadow: inset 0 0 0 3px var(--bg); }
+.save-opt-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.save-opt-head { display: flex; align-items: center; gap: 8px; }
+.save-opt-head b { font-size: 14px; }
+.save-tag { font-size: 11px; color: var(--acc); border: 1px solid var(--acc); border-radius: 4px; padding: 0 5px; line-height: 1.6; }
+.save-opt-desc { font-size: 12.5px; color: var(--text-2); line-height: 1.6; }
+.save-opt-desc.quota { color: var(--text-3); }

@@ -441,4 +441,18 @@ setDictionary({
   '（翻译另计）': ' (translation extra)',
   '登录后自动使用：每张截图 1 积分，提交时预扣、失败原额返还；关闭后用下面自己的 API Key': 'Automatic when signed in: 1 credit per screenshot, reserved on submission and refunded on failure. Turn off to use your own API key below.',
   '正在使用平台积分：下面的服务商设置暂不使用，改用自己的 Key 就把上面的开关关掉。': 'Platform credits are in use: the provider settings below are not used. Turn the switch above off to use your own key.',
+  // ---- 工程保存位置 ----
+  '工程保存位置': 'Project save location',
+  '当前浏览器': 'Current browser',
+  '默认': 'Default',
+  '在这台电脑的当前浏览器继续拉片。': 'Keep shot-analysis on this computer in the current browser.',
+  '浏览器预计可用约': 'Estimated browser storage available:',
+  '浏览器预计可用约 … GB': 'Estimated browser storage available: … GB',
+  '创建本地工程备份': 'Create a local project backup',
+  '选一个位置保存 .cutgo 文件，留作建档备份。之后每次保存工程都会同步更新这份备份。': 'Pick a location to save a .cutgo file as an archived backup. Every project save keeps this file up to date.',
+  '选一个位置保存 .cutgo 文件，留作建档备份。（当前浏览器不支持，已自动改存当前浏览器）': 'Pick a location to save a .cutgo file as an archived backup. (Not supported in this browser — saving to the current browser instead.)',
+  '创建后，切点、标记和分镜会自动保存到当前浏览器。': 'After creating, cuts, markers and shot notes are saved automatically in the current browser.',
+  '取消导入': 'Cancel import',
+  '创建工程': 'Create project',
+  '拆片工程备份': 'Chaipian project backup',
 });

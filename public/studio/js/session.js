@@ -135,6 +135,24 @@ export async function importVideo(file, { quiet = false } = {}) {
     setBusy(null);
     return null;
   }
+  // 新工程：问一下存哪里（1:1 复刻原站）。重新导入已知视频 / 自动化导入不问
+  if (!quiet && !known) {
+    const { askProjectLocation, rememberBackupHandle, syncProjectBackup } = await import('./project-location.js');
+    const picked = await askProjectLocation(file.name);
+    if (picked === 'cancel') {
+      loadToken++;
+      stripToken++;
+      player.unload();
+      set({ project: null, t: 0, shotKey: null, playing: false, subsSel: null });
+      setBusy(null);
+      rememberLast(null);
+      return null;
+    }
+    if (picked.choice === 'backup') {
+      rememberBackupHandle(videoId, picked.handle);
+      db.put('kv', { key: 'backup-handle:' + videoId, handle: picked.handle, name: picked.handle.name }).catch(() => {});
+    }
+  }
   try {
     const old = known ? await db.get('videos', videoId) : null;
     await db.put('videos', {

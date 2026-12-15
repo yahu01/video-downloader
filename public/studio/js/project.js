@@ -265,6 +265,8 @@ export async function saveProject(p = S.project) {
       poster: p.poster,
       updatedAt: p.updatedAt,
     });
+    // 有本地工程备份（.cutgo 文件）时同步更新一份，失败静默
+    import('./project-location.js').then((m) => m.syncProjectBackup(p)).catch(() => {});
     return true;
   } catch (err) {
     console.warn('工程保存失败', err);

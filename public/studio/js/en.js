@@ -455,4 +455,18 @@ setDictionary({
   '取消导入': 'Cancel import',
   '创建工程': 'Create project',
   '拆片工程备份': 'Chaipian project backup',
+  // ---- 工程备份恢复 ----
+  '这不是有效的工程备份文件（需要 .cutgo / JSON）': 'Not a valid project backup (need .cutgo / JSON)',
+  '这不是本站导出的工程备份': 'This backup was not exported by this app',
+  '应用备份': 'Apply backup',
+  '用备份覆盖': 'Overwrite with backup',
+  '备份里没有视频指纹，无法关联视频': 'The backup has no video fingerprint to match against',
+  '备份已记住。导入': 'Backup remembered. Import',
+  '后会自动恢复这份进度': 'and this progress will be restored automatically',
+  '已恢复': 'Restored',
+  '的工程备份': 'project backup',
+  '请拖入视频或 .cutgo 工程文件': 'Drop a video or a .cutgo project file',
+  '导入工程备份（.cutgo）…': 'Import project backup (.cutgo)…',
+  '本地工程比备份新。确定用备份文件': 'The local project is newer than the backup. Overwrite it with',
+  '里的进度覆盖当前工程吗？': 'from the backup file?',
 });

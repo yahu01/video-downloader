@@ -1,6 +1,7 @@
 // 工程保存位置：导入视频时选择存哪里（1:1 复刻原站交互）。
 // 「当前浏览器」= 照常存 IndexedDB；「创建本地工程备份」= 额外选一个位置保存 .cutgo 文件留作建档，
 // 之后每次工程保存都会尝试同步更新这份备份。纯前端功能，无后端也能用。
+import { bus } from './bus.js';
 import { el } from './util.js';
 import { modal } from './ui.js';
 import { t } from './i18n.js';
@@ -121,4 +122,88 @@ export async function syncProjectBackup(p, force = false) {
     await w.write(JSON.stringify(data, null, 2));
     await w.close();
   } catch { /* 静默：备份失败不影响拉片 */ }
+}
+
+// ---- 导入 .cutgo 工程备份（恢复）----
+const PENDING_KEY = (fp) => 'pending-backup:' + fp;
+
+/** 拖入/选择 .cutgo 文件：匹配本地视频则立即恢复并打开；否则记住，等视频导入时自动恢复 */
+export async function importBackupFile(file, { openVideo, toast } = {}) {
+  let data;
+  try {
+    data = JSON.parse(await file.text());
+  } catch {
+    toast('这不是有效的工程备份文件（需要 .cutgo / JSON）', 'err');
+    return false;
+  }
+  if (data?.type !== 'project-backup' || !data.state) {
+    toast('这不是本站导出的工程备份', 'err');
+    return false;
+  }
+  const fp = data.video?.fingerprint || '';
+  const { library, openVideo: open } = await import('./session.js');
+  const video = library.videos.find((v) => v.fingerprint === fp)
+    || (data.video?.name && library.videos.find((v) => v.name === data.video.name && v.size === data.video.size));
+  if (video) {
+    const p = await open(video.id);
+    if (!p) return false;
+    const fresh = data.savedAt && p.updatedAt && data.savedAt > new Date(p.updatedAt).toISOString();
+    const apply = fresh || !p.updatedAt || await confirmDialog({
+      title: '应用备份',
+      message: `本地工程比备份新。确定用备份文件「${file.name}」里的进度覆盖当前工程吗？`,
+      okText: '用备份覆盖',
+    });
+    if (apply) {
+      Object.assign(p, {
+        cuts: data.state.cuts || [], markers: data.state.markers || [],
+        inPoint: data.state.inPoint ?? null, outPoint: data.state.outPoint ?? null,
+        shotMeta: data.state.shotMeta || {}, subtitles: data.state.subtitles || [],
+        report: data.state.report || null, canvas: data.state.canvas || { items: [] },
+        audioReport: data.state.audioReport || null, audioMarks: data.state.audioMarks || [],
+        detect: data.state.detect || null, fps: data.state.fps || p.fps,
+        updatedAt: Date.now(),
+      });
+      const { saveProject, touch } = await import('./project.js');
+      await saveProject(p);
+      bus.emit('change:cuts'); bus.emit('change:markers'); bus.emit('change:subtitles');
+      bus.emit('change:report'); bus.emit('change:audioReport');
+      touch();
+    }
+    toast(`已恢复「${p.name}」的工程备份`, 'ok');
+    return true;
+  }
+  // 本地库里没有对应视频：记住备份，等视频导入时自动恢复
+  if (!fp) { toast('备份里没有视频指纹，无法关联视频', 'err'); return false; }
+  const { db } = await import('./db.js');
+  await db.put('kv', { key: PENDING_KEY(fp), state: data.state, savedAt: data.savedAt, video: data.video });
+  toast(`备份已记住。导入「${data.video?.name || '对应的视频'}」后会自动恢复这份进度`, 'ok', 6000);
+  return true;
+}
+
+/** 导入视频后：若存在按指纹记住的待恢复备份，就应用到这个新工程 */
+export async function applyPendingBackup(p) {
+  if (!p?.fingerprint) return false;
+  try {
+    const { db } = await import('./db.js');
+    const rec = await db.get('kv', PENDING_KEY(p.fingerprint));
+    if (!rec?.state) return false;
+    Object.assign(p, {
+      cuts: rec.state.cuts || [], markers: rec.state.markers || [],
+      inPoint: rec.state.inPoint ?? null, outPoint: rec.state.outPoint ?? null,
+      shotMeta: rec.state.shotMeta || {}, subtitles: rec.state.subtitles || [],
+      report: rec.state.report || null, canvas: rec.state.canvas || { items: [] },
+      audioReport: rec.state.audioReport || null, audioMarks: rec.state.audioMarks || [],
+      detect: rec.state.detect || null, fps: rec.state.fps || p.fps,
+      updatedAt: Date.now(),
+    });
+    await db.delete('kv', PENDING_KEY(p.fingerprint));
+    const { saveProject, touch } = await import('./project.js');
+    await saveProject(p);
+    bus.emit('change:cuts'); bus.emit('change:markers'); bus.emit('change:subtitles');
+    bus.emit('change:report'); bus.emit('change:audioReport');
+    touch();
+    return true;
+  } catch {
+    return false;
+  }
 }

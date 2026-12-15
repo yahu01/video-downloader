@@ -69,9 +69,20 @@ function updateTc() {
 }
 
 async function importFiles(files) {
+  // .cutgo 工程备份：交给恢复流程
+  const cutgo = files.find((f) => /\.cutgo$/i.test(f.name));
+  if (cutgo) {
+    const { importBackupFile } = await import('./project-location.js');
+    const { openVideo } = await import('./session.js');
+    const { toast } = await import('./ui.js');
+    await importBackupFile(cutgo, { openVideo, toast });
+    const rest = files.filter((f) => f !== cutgo && isVideo(f));
+    if (rest.length) await importVideo(rest[0]);
+    return;
+  }
   const list = files.filter(isVideo);
   if (!list.length) {
-    if (files.length) toast('请拖入 MP4 / MOV / WebM / M4V 视频文件', 'err');
+    if (files.length) toast('请拖入视频或 .cutgo 工程文件', 'err');
     return;
   }
   await importVideo(list[0]);

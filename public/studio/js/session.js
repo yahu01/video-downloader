@@ -166,6 +166,14 @@ export async function importVideo(file, { quiet = false } = {}) {
   }
   await refreshLibrary();
   const restored = await restoreState(p);
+  if (!restored) {
+    const { applyPendingBackup } = await import('./project-location.js');
+    if (await applyPendingBackup(p)) {
+      setBusy(null);
+      finishLoad(p);
+      return p;
+    }
+  }
   if (!restored && !quiet) setStatus('已导入 ' + file.name);
   setBusy(null);
   saveProject(p);

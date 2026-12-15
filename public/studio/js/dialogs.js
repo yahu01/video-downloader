@@ -426,6 +426,18 @@ export function openLibrary() {
       list.append(node);
     }
   };
+  list.append(el('div', { class: 'row', style: 'justify-content:flex-start;margin-bottom:10px' },
+    el('button', { type: 'button', class: 'mini-btn', text: '导入工程备份（.cutgo）…', onclick: async () => {
+      const inp = el('input', { type: 'file', accept: '.cutgo,application/json', style: 'display:none' });
+      inp.addEventListener('change', async () => {
+        const f = inp.files?.[0];
+        if (!f) return;
+        const { importBackupFile } = await import('./project-location.js');
+        const { toast } = await import('./ui.js');
+        if (await importBackupFile(f, { openVideo, toast })) m.close();
+      });
+      inp.click();
+    } })));
   const m = modal({
     title: '工程库', size: 'lg', body: list,
     foot: [

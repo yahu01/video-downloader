@@ -201,6 +201,17 @@ function pageAI(rebuild) {
     chk.addEventListener('change', () => saveSettings({ ai: { fill: { [c.key]: chk.checked } } }));
     return el('label', { class: 'check' }, chk, c.label);
   });
+  const presetSel = el('select', { class: 'ghost-btn xs', title: '分析预设' },
+    el('option', { value: '', text: t('选择预设…') }),
+    ...ANALYSIS_PRESETS.map(([name]) => el('option', { value: name, text: name })));
+  presetSel.addEventListener('change', () => {
+    const hit = ANALYSIS_PRESETS.find(([name]) => name === presetSel.value);
+    if (!hit) return;
+    const applyPreset = () => { style.value = hit[1]; saveSettings({ ai: { style: hit[1] } }); presetSel.value = ''; };
+    if (style.value.trim() && style.value.trim() !== hit[1]) {
+      confirmDialog({ title: t('覆盖分析指令'), message: t('当前已有自定义分析指令，会被预设覆盖。继续吗？'), okText: t('覆盖') }).then((ok) => { if (ok) applyPreset(); });
+    } else applyPreset();
+  });
   return [
     ...(showPlatform ? [group(t('平台积分'),
       rowEl(t('使用平台积分跑 AI'), platformHint, platformSwitch),
@@ -213,17 +224,6 @@ function pageAI(rebuild) {
       ? [el('p', { class: 'hint', style: 'margin:-4px 2px 12px' }, t('正在使用平台积分：下面的服务商设置暂不使用，改用自己的 Key 就把上面的开关关掉。'))]
       : []),
     ...providerBlock('chat', rebuild),
-    const presetSel = el('select', { class: 'ghost-btn xs', title: '分析预设' },
-      el('option', { value: '', text: t('选择预设…') }),
-      ...ANALYSIS_PRESETS.map(([name]) => el('option', { value: name, text: name })));
-    presetSel.addEventListener('change', () => {
-      const hit = ANALYSIS_PRESETS.find(([name]) => name === presetSel.value);
-      if (!hit) return;
-      const applyPreset = () => { style.value = hit[1]; saveSettings({ ai: { style: hit[1] } }); presetSel.value = ''; };
-      if (style.value.trim() && style.value.trim() !== hit[1]) {
-        confirmDialog({ title: t('覆盖分析指令'), message: t('当前已有自定义分析指令，会被预设覆盖。继续吗？'), okText: t('覆盖') }).then((ok) => { if (ok) applyPreset(); });
-      } else applyPreset();
-    });
     group('分析',
       rowEl('AI 可填写的列', '单镜 / 批量分析时让 AI 写哪些字段；分镜表「列设置」里也能改',
         el('div', { class: 'row', style: 'flex-wrap:wrap;gap:12px;justify-content:flex-end' }, ...checks)),

@@ -1,11 +1,11 @@
 // 画布：把镜头画面、静帧、分镜表、文字、画框摆在一张可以无限平移缩放的画布上，整理后导出成图。
 // 画布内容存在工程里（p.canvas.items），图片以 Blob 形式一并进本地库
 import { S, set, bus } from './bus.js';
-import { settings } from './settings.js';
-import { SHOT_COLUMNS } from './config.js';
-import { $, el, icon, clear, fmtRange, fmtClock, createCanvas, canvasToBlob, uid, sleep } from './util.js';
+import { settings, saveSettings } from './settings.js';
+import { SHOT_COLUMNS as SHOT_COLUMNS_ALL } from './config.js';
+import { $, el, icon, clear, fmtRange, fmtClock, fmtTC, fmtDur, createCanvas, canvasToBlob, uid, sleep } from './util.js';
 import * as player from './player.js';
-import { shotsOf, shotByKey, touch } from './project.js';
+import { shotsOf, shotByKey, touch, updateShotField } from './project.js';
 import { listAssets } from './session.js';
 import { setBusy, toast } from './ui.js';
 import { saveBlob, baseName } from './exporter.js';
@@ -200,13 +200,106 @@ function addFrame(at = null) {
 
 function addTable(at = null) {
   const p = S.project;
-  const cols = SHOT_COLUMNS.filter((c) => !c.fixed && settings.columns[c.key]);
+  const cols = SHOT_COLUMNS();
   const rows = shotsOf(p).slice(0, 80).map((s) => {
     const m = p.shotMeta[s.key] || {};
     return [String(s.index), fmtRange(s.start, s.end), ...cols.map((c) => m[c.key] || '')];
   });
   const pos = place(520, 200);
   items.push({ id: uid('i'), type: 'table', x: pos.x, y: pos.y, cols: ['镜号', '时间码', ...cols.map((c) => c.label)], rows, ...(at || {}) });
+}
+
+// ---- 参考站式完整分镜表组件 ----
+// 当前可见的可编辑列（与工作区分镜表/配置一致）
+function SHOT_COLUMNS() {
+  return SHOT_COLUMNS_ALL.filter((c) => !c.fixed && settings.columns[c.key]);
+}
+const FILM_W = 180;                 // 画面列缩略图宽度（高度按视频真实比例自适应）
+const BOARD_CELL_MIN = 150;         // 文本列最小宽
+
+// 在画布上放一张分镜表组件（打开画布默认也会自动放一张）
+function addBoard(at = null) {
+  const p = S.project;
+  if (!p) return null;
+  const cols = SHOT_COLUMNS();
+  // 文本列窄一些，整表宽度控制在视口可清晰阅读的范围
+  const textW = 96;
+  const width = 56 + FILM_W + 120 + cols.length * textW + 24;
+  const pos = place(Math.min(1500, width), 600);
+  const item = { id: uid('i'), type: 'board', x: pos.x, y: pos.y, w: Math.min(1500, width), title: '分镜表', autoplay: false, ...(at || {}) };
+  items.push(item);
+  return item;
+}
+
+// 一个可编辑单元格：失焦写回 shotMeta
+function boardCell(shot, field, value) {
+  const td = el('div', { class: 'cb-cell', contenteditable: 'true', spellcheck: 'false', 'data-field': field });
+  td.textContent = value || '';
+  td.addEventListener('pointerdown', (e) => e.stopPropagation());   // 编辑时不触发画布拖拽
+  td.addEventListener('dblclick', (e) => e.stopPropagation());
+  td.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); td.blur(); } });
+  td.addEventListener('paste', (e) => {
+    e.preventDefault();
+    const text = (e.clipboardData || window.clipboardData).getData('text/plain');
+    document.execCommand('insertText', false, text);
+  });
+  td.addEventListener('blur', () => {
+    const text = td.innerText.replace(/\u00a0/g, ' ').trim();
+    const meta = S.project?.shotMeta?.[shot.key] || {};
+    if ((meta[field] || '') !== text) updateShotField(shot.key, field, text);
+  });
+  return td;
+}
+
+// 构造分镜表组件 DOM（画面按原比例，不裁切）
+function boardNode(it) {
+  const p = S.project;
+  const cols = SHOT_COLUMNS().slice();
+  if (settings.boardRefCol) cols.push({ key: 'ref', label: '参考列', ai: false });
+  const shots = p ? shotsOf(p) : [];
+
+  // 标题栏：分镜表 + 整片分析 + 自动播放 + 下载
+  const head = el('div', { class: 'cb-head' },
+    el('span', { class: 'cb-title' }, icon('table'), el('span', { text: it.title || '分镜表' })),
+    el('button', { type: 'button', class: 'cb-act', title: '对整片做 AI 分析', onclick: (e) => { e.stopPropagation(); $('btn-ai-film')?.click(); toast('已在工作区启动整片分析', 'ok'); } }, icon('spark'), el('span', { text: '整片分析' })),
+  );
+  const autoBtn = el('label', { class: 'cb-auto', title: '自动播放镜头' },
+    el('span', { text: '自动播放' }),
+    (() => { const c = el('input', { type: 'checkbox' }); c.checked = !!it.autoplay; c.addEventListener('change', (e) => { e.stopPropagation(); it.autoplay = c.checked; commit(); }); return c; })());
+  const dlBtn = el('button', { type: 'button', class: 'cb-act', title: '下载分镜表', onclick: (e) => { e.stopPropagation(); bus.emit('exportDoc', 'sheet'); } }, icon('download'));
+  head.append(autoBtn, dlBtn);
+
+  // 表头
+  const thead = el('div', { class: 'cb-tr cb-thead' },
+    el('div', { class: 'cb-cell cb-idx', text: '镜号' }),
+    el('div', { class: 'cb-cell cb-film', text: '画面' }),
+    el('div', { class: 'cb-cell cb-time', text: '时间码 / 时长' }),
+    ...cols.map((c) => el('div', { class: 'cb-cell', text: c.label })));
+
+  // 数据行
+  const body = el('div', { class: 'cb-body' });
+  for (const shot of shots) {
+    const meta = (p.shotMeta?.[shot.key]) || {};
+    const thumb = el('div', { class: 'cb-filmcell' });
+    if (p.thumbs[shot.key]) {
+      const img = el('img', { src: urlOf(p.thumbs[shot.key]), alt: '', draggable: 'false', loading: 'lazy' });
+      img.addEventListener('click', (e) => { e.stopPropagation(); player.seek(shot.start); player.toggleLoop(true); player.play(); });
+      img.addEventListener('pointerdown', (e) => e.stopPropagation());
+      thumb.append(img);
+    }
+    const time = el('div', { class: 'cb-cell cb-time' },
+      el('div', { class: 'mono', text: fmtTC(shot.start, p.fps) }),
+      el('small', { class: 'dim', text: `${fmtRange(shot.start, shot.end)} · ${fmtDur(shot.end - shot.start)}` }));
+    const row = el('div', { class: 'cb-tr' },
+      el('div', { class: 'cb-cell cb-idx', text: String(shot.index) }),
+      thumb,
+      time,
+      ...cols.map((c) => boardCell(shot, c.key, meta[c.key])));
+    body.append(row);
+  }
+  const wrap = el('div', { class: 'cb-wrap' }, head,
+    el('div', { class: 'cb-scroll' }, el('div', { class: 'cb-table' }, thead, body)));
+  return wrap;
 }
 
 function removeSelected() {
@@ -259,6 +352,8 @@ function nodeOf(it) {
     });
   } else if (it.type === 'frame') {
     node = el('div', { class: 'cv-it frame', style: `left:${it.x}px;top:${it.y}px;width:${it.w}px;height:${it.h}px` }, resizeHandle());
+  } else if (it.type === 'board') {
+    node = el('div', { class: 'cv-it board', style: `left:${it.x}px;top:${it.y}px;width:${it.w}px` }, boardNode(it), resizeHandle());
   } else {
     const table = el('table', {},
       el('thead', {}, el('tr', {}, ...it.cols.map((c) => el('th', { text: c })))),
@@ -349,16 +444,19 @@ viewport.addEventListener('pointermove', (e) => {
   } else {
     const k = view().k;
     const it = drag.it;
-    const fixed = it.type === 'image';
-    if (fixed) {
-      it.w = Math.max(120, Math.round(drag.w0 + dx / k));
-      it.h = Math.round((it.w * drag.h0) / Math.max(1, drag.w0));
+    const autoH = it.type === 'image' || it.type === 'board';   // 高度按内容自适应，不写死
+    if (autoH) {
+      it.w = Math.max(it.type === 'board' ? 520 : 120, Math.round(drag.w0 + dx / k));
+      if (it.type === 'image') it.h = Math.round((it.w * drag.h0) / Math.max(1, drag.w0));
     } else {
       it.w = Math.max(80, Math.round(drag.w0 + dx / k));
       it.h = Math.max(40, Math.round(drag.h0 + dy / k));
     }
-    const node = world.querySelector(`[data-id="${it.id}"]`);
-    if (node) { node.style.width = it.w + 'px'; node.style.height = it.h + 'px'; }
+    const node = world.querySelector(`[data-id="${drag.it.id}"]`);
+    if (node) {
+      node.style.width = it.w + 'px';
+      if (!autoH) node.style.height = it.h + 'px';
+    }
   }
 });
 
@@ -406,6 +504,8 @@ viewport.addEventListener('drop', async (e) => {
   const n = items.length;
   if (info.kind === 'shot') await addShot(info.key, { at });
   else if (info.kind === 'still') await addStillAsset(info.id, at);
+  else if (info.kind === 'board') addBoard(at);
+  else if (info.kind === 'boardstory') addBoard({ ...at, title: '故事板' });
   else if (info.kind === 'table') addTable(at);
   else if (info.kind === 'text') addText(at);
   else if (info.kind === 'frame') addFrame(at);
@@ -443,8 +543,8 @@ window.addEventListener('blur', () => { spaceDown = false; });
 
 bus.on('canvasUndo', (isRedo) => { if (S.view === 'canvas') (isRedo ? redo : undo)(); });
 
-// ---- 左侧栏：当前视频的镜头 / 静帧 / 可插入的物件 ----
-let openGroups = new Set(['shot', 'still']);
+// ---- 左侧栏：对齐参考站资产分类（AI报告 / 镜头 / 静帧 / 分镜表 / 故事板 / 插入）----
+let openGroups = new Set(['shot', 'still', 'insert']);
 async function renderSide() {
   const box = $('cv-assets');
   clear(box);
@@ -492,13 +592,27 @@ async function renderSide() {
     { kind: 'shot', key: s.key }, () => add(() => addShot(s.key))));
   const stillRows = stills.slice(0, 200).map((a) => row(
     player.thumbURL(a.thumb), a.label || '静帧', { kind: 'still', id: a.id }, () => add(() => addStillAsset(a.id))));
+
+  // 报告入口：点击进入工作区 AI 面板查看/生成
+  const reportCount = p.report ? 1 : 0;
+  const audioReportCount = p.audioReport ? 1 : 0;
+  const openReport = (which) => { set({ view: 'workspace' }); bus.emit('change:view', 'workspace'); setTimeout(() => { const b = document.querySelector(which === 'audio' ? '[data-rtab="subs"]' : '[data-aimode="film"]'); b?.click(); }, 60); };
+  const reportRows = [row(null, p.report ? 'AI 整片分析报告' : '生成整片分析报告', { kind: 'report', icon: 'spark' }, () => openReport('film'))];
+  const audioReportRows = [row(null, p.audioReport ? 'AI 声音分析报告' : '查看声音分析', { kind: 'report', icon: 'audio' }, () => openReport('audio'))];
+
   box.append(
+    group('filmreport', 'AI 整片分析报告', reportCount, reportRows),
+    group('audioreport', 'AI 声音分析报告', audioReportCount, audioReportRows),
     group('shot', '镜头', shots.length, shotRows.length ? shotRows : [el('div', { class: 'dim small', style: 'padding:4px 6px', text: '还没有镜头：先做「镜头探测」' })]),
     group('still', '静帧', stills.length, stillRows.length ? stillRows : [el('div', { class: 'dim small', style: 'padding:4px 6px', text: '还没有静帧：在工作区按 S 截取' })]),
-    group('insert', '插入', 3, [
-      row(null, '分镜表', { kind: 'table', icon: 'table' }, () => add(async () => addTable())),
+    group('insert', '分镜表 / 故事板', 2, [
+      row(null, '分镜表', { kind: 'board', icon: 'table' }, () => add(async () => addBoard())),
+      row(null, '故事板', { kind: 'boardstory', icon: 'board' }, () => add(async () => addBoard({ title: '故事板', cols: [], story: true }))),
+    ]),
+    group('extra', '插入', 3, [
       row(null, '文本', { kind: 'text', icon: 'text' }, () => add(async () => addText())),
       row(null, '画框', { kind: 'frame', icon: 'frame' }, () => add(async () => addFrame())),
+      row(null, '简易表格', { kind: 'table', icon: 'table' }, () => add(async () => addTable())),
     ]));
 }
 
@@ -593,6 +707,45 @@ async function exportCanvas() {
         };
         drawRow(it.cols, true);
         for (const r of it.rows) drawRow(r, false);
+      } else if (it.type === 'board') {
+        // 参考站式分镜表：表头 + 每行画面（等比完整）+ 各文字列
+        const p2 = S.project;
+        const cols = SHOT_COLUMNS();
+        const shots = p2 ? shotsOf(p2) : [];
+        const idxW = 56, filmW = FILM_W, timeW = 130, cellW = 180, rowH = 42;
+        const tw = idxW + filmW + timeW + cols.length * cellW;
+        g.fillStyle = '#fff';
+        g.fillRect(x, y, tw, (shots.length + 1) * rowH);
+        g.strokeStyle = '#c9c9d0';
+        g.lineWidth = 1;
+        g.font = `600 13px ${SANS}`;
+        g.textBaseline = 'middle';
+        g.fillStyle = '#eef0f4';
+        g.fillRect(x, y, tw, rowH);
+        const heads = ['镜号', '画面', '时间码 / 时长', ...cols.map((c) => c.label)];
+        const headW = [idxW, filmW, timeW, ...cols.map(() => cellW)];
+        let hx = x;
+        heads.forEach((h, i) => { g.strokeRect(hx + 0.5, y + 0.5, headW[i], rowH); g.fillStyle = '#1c1c1f'; g.fillText(h, hx + 8, y + rowH / 2, headW[i] - 12); hx += headW[i]; });
+        for (let ri = 0; ri < shots.length; ri++) {
+          const s = shots[ri];
+          const m = (p2.shotMeta?.[s.key]) || {};
+          const ry = y + (ri + 1) * rowH;
+          let cx = x;
+          g.fillStyle = '#fff'; g.fillRect(x, ry, tw, rowH);
+          const cellTexts = [String(s.index), '', `${fmtTC(s.start, p2.fps)}  ${fmtDur(s.end - s.start)}`, ...cols.map((c) => m[c.key] || '')];
+          cellTexts.forEach((v, i) => { g.strokeRect(cx + 0.5, ry + 0.5, headW[i], rowH); g.fillStyle = '#1c1c1f'; g.font = `13px ${SANS}`; g.fillText(String(v), cx + 8, ry + rowH / 2, headW[i] - 12); cx += headW[i]; });
+          // 画面：等比完整画进画面列（不裁切）
+          const thumbBlob = p2.thumbs[s.key];
+          if (thumbBlob) {
+            const bmp = await createImageBitmap(thumbBlob).catch(() => null);
+            if (bmp) {
+              const k = Math.min((filmW - 8) / bmp.width, (rowH - 4) / bmp.height);
+              const dw = bmp.width * k, dh = bmp.height * k;
+              g.drawImage(bmp, x + idxW + 4 + (filmW - 8 - dw) / 2, ry + 2 + (rowH - 4 - dh) / 2, dw, dh);
+              bmp.close();
+            }
+          }
+        }
       }
     }
     await saveBlob(await canvasToBlob(c, 'image/png'), `${baseName()}_画布.png`);
@@ -669,6 +822,11 @@ export function initCanvas() {
   };
   $('btn-cv-text').addEventListener('click', () => addSimple(() => addText()));
   $('btn-cv-frame').addEventListener('click', () => addSimple(() => addFrame()));
+  $('btn-cv-ai').addEventListener('click', () => { $('btn-ai-film')?.click(); toast('已在工作区启动整片分析', 'ok'); });
+  $('btn-cv-refcol').addEventListener('click', () => {
+    saveSettings({ boardRefCol: !settings.boardRefCol });
+    if (S.view === 'canvas') { renderAll(); applyView(); }
+  });
 
   // 侧栏收起后，鼠标贴到左边缘时再拉出来
   const cv = $('view-canvas');
@@ -678,11 +836,23 @@ export function initCanvas() {
   });
 
   bus.on('openCanvas', (keys) => openWithShots(keys));
+  // 空画布且已有镜头时，默认放一张完整分镜表（对齐参考站）
+  const ensureDefaultBoard = (p) => {
+    if (!p) return false;
+    (p.canvas ||= { items: [] }); p.canvas.items ||= [];
+    items = p.canvas.items;
+    if (!items.length && shotsOf(p).length) {
+      const b = addBoard();
+      if (b) { commit(); return true; }
+    }
+    return false;
+  };
   bus.on('change:view', (v) => {
     if (v !== 'canvas') { stopPreview(); return; }
     const p = S.project;
     if (p) {
       items = p.canvas.items ||= [];
+      ensureDefaultBoard(p);
       renderAll();
       if (!p.canvas.view?.fitted) fitAll();
     }
@@ -695,13 +865,21 @@ export function initCanvas() {
     redoStack = [];
     sel = null;
     if (S.view === 'canvas') {
+      ensureDefaultBoard(S.project);
       renderAll();
       applyView();
       renderSide();
     }
     syncSel();
   });
-  bus.on('change:cuts', () => { if (S.view === 'canvas') renderSide(); });
+  // AI 结果 / 缩略图更新后，重绘分镜表组件以显示最新内容
+  const refreshBoards = () => {
+    if (S.view !== 'canvas') return;
+    if (items.some((i) => i.type === 'board')) { renderAll(); applyView(); }
+  };
+  bus.on('ai:done', refreshBoards);
+  bus.on('thumbs', () => { if (S.view === 'canvas') { renderSide(); refreshBoards(); } });
+  bus.on('change:cuts', () => { if (S.view === 'canvas') { renderSide(); refreshBoards(); } });
   bus.on('change:assets', () => { if (S.view === 'canvas') renderSide(); });
   bus.on('thumbs', () => { if (S.view === 'canvas') renderSide(); });
   syncSel();

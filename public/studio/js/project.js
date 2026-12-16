@@ -19,7 +19,7 @@ export function createProject({ id, videoId, name, blob }) {
     markers: [],              // [{ id, t, label, color }]
     inPoint: null,
     outPoint: null,
-    shotMeta: {},             // shotKey → { shotSize, camera, lighting, content, note, tags, favorite, aiDone }
+    shotMeta: {},             // shotKey → { content, shotSize, lighting, style, camera, tone, voice, aiPrompt, note, tags, favorite, aiDone }
     thumbs: {},               // shotKey → Blob（不进 JSON）
     poster: null,             // 封面 Blob
     subtitles: [],            // [{ id, start, end, text, text2 }]
@@ -211,7 +211,7 @@ export function shotMeta(key, create = false) {
   const p = S.project;
   if (!p?.shotMeta) return null;
   if (!p.shotMeta[key] && create) {
-    p.shotMeta[key] = { shotSize: '', camera: '', lighting: '', content: '', note: '', tags: [], favorite: false, aiDone: false };
+    p.shotMeta[key] = { content: '', shotSize: '', lighting: '', style: '', camera: '', tone: '', voice: '', aiPrompt: '', note: '', tags: [], favorite: false, aiDone: false };
   }
   return p.shotMeta[key] || null;
 }

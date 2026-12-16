@@ -17,9 +17,14 @@ export const ACCEPT_VIDEO = 'video/mp4,video/quicktime,video/webm,video/x-m4v,vi
 // 分镜表可配置的列；ai 表示该列允许由 AI 填写
 export const SHOT_COLUMNS = [
   { key: 'thumb', label: '画面', fixed: true },
-  { key: 'shotSize', label: '景别构图', ai: true },
-  { key: 'camera', label: '运镜', ai: true },
-  { key: 'lighting', label: '灯光', ai: true },
+  // 顺序与参考站分镜表对齐：画面内容 / 景别构图 / 灯光 / 画面风格 / 运镜 / 色调 / 声音 / AI描述词 / 备注
   { key: 'content', label: '画面内容', ai: true },
+  { key: 'shotSize', label: '景别构图', ai: true },
+  { key: 'lighting', label: '灯光', ai: true },
+  { key: 'style', label: '画面风格', ai: true },
+  { key: 'camera', label: '运镜', ai: true },
+  { key: 'tone', label: '色调', ai: true },
+  { key: 'voice', label: '声音', ai: true },
+  { key: 'aiPrompt', label: 'AI描述词', ai: true },
   { key: 'note', label: '备注', ai: false },
 ];

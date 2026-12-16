@@ -26,10 +26,11 @@ export const DEFAULTS = {
     shotFrames: 'auto',           // 单镜分析截图帧数：'auto'（按镜头长短 1–3 帧）或固定 1–8
   },
   tableFilter: 'all',           // 分镜表筛选：all / fav / ai / todo
+  boardRefCol: false,           // 画布分镜表是否显示空白「参考列」
   volume: 1,                    // 播放音量 0–1
   muted: false,
   export: { resolution: 'source', perVideoDir: true },
-  columns: { shotSize: true, camera: true, lighting: true, content: true, note: true },
+  columns: { content: true, shotSize: true, lighting: true, style: true, camera: true, tone: true, voice: true, aiPrompt: true, note: true },
   tableThumbs: true,            // 分镜表显示画面列
   boardAutoplay: true,          // 故事板悬停时自动播放
   layout: { left: 280, right: 300, deck: 0.4 },

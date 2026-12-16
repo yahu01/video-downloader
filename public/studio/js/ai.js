@@ -29,10 +29,14 @@ const shotCost = (shot) => {
 const costHint = (n) => ` · ${t('预计')} ${n} ${t('积分')}`;
 const batchCost = () => shotsOf().filter((s) => !shotMeta(s.key)?.aiDone).reduce((sum, s) => sum + shotCost(s), 0);
 const SPEC = {
-  shotSize: '"shotSize": 景别与构图，如「中景 · 三分法 · 浅景深」（10–30 字）',
-  camera: '"camera": 机位与运镜，如「低角度 · 缓慢推近」（10–30 字）',
-  lighting: '"lighting": 布光与影调，如「侧逆光 · 暖色调 · 高反差」（10–30 字）',
   content: '"content": 画面内容：人物、动作、环境、情绪，2–4 句话',
+  shotSize: '"shotSize": 景别与构图，如「中景 · 三分法 · 浅景深」（10–30 字）',
+  lighting: '"lighting": 布光与影调，如「侧逆光 · 暖色调 · 高反差」（10–30 字）',
+  style: '"style": 画面风格，如「写实纪录片 / 商业广告 / 赛博朋克」（10–30 字）',
+  camera: '"camera": 机位与运镜，如「低角度 · 缓慢推近」（10–30 字）',
+  tone: '"tone": 色调，如「冷蓝调 / 暖黄复古 / 高饱和」（10–30 字）',
+  voice: '"voice": 声音，如「环境自然声 / 旁白 / 节奏配乐 / 静音」（10–30 字）',
+  aiPrompt: '"aiPrompt": 可用于 AI 视频生成的描述词，英文或中文短句，概括画面主体、镜头与环境（20–60 字）',
 };
 const pad2 = (n) => String(n).padStart(2, '0');
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
@@ -164,7 +168,7 @@ export async function analyzeFilm({ signal, onProgress } = {}) {
     '"structure": 叙事结构与节奏，分 3–6 段：[{"start": 起始秒数, "end": 结束秒数, "title": "段落名", "text": "这一段的作用与手法（50–120 字）"}]，起止时间参照镜头清单',
     '"style": 视听风格（100–200 字）：影调、色彩、镜头语言、节奏、声音',
     '"takeaways": 可借鉴之处，3–6 条，每条一句话',
-    need.length ? `"shots": 为下列还没有描述的镜头补充分镜：[{"index": 镜号, "shotSize": "…", "camera": "…", "lighting": "…", "content": "…"}]。需要补的镜号共 ${need.length} 个：${need.slice(0, 60).map((s) => s.index).join('、')}${need.length > 60 ? ' 等' : ''}；只写画面总览图里看得到的镜头，看不到的镜号省略` : '',
+    need.length ? `"shots": 为下列还没有描述的镜头补充分镜：[{"index": 镜号, ${fields.map((f) => `"${f}": "…"`).join(', ')}}]。需要补的镜号共 ${need.length} 个：${need.slice(0, 60).map((s) => s.index).join('、')}${need.length > 60 ? ' 等' : ''}；只写画面总览图里看得到的镜头，看不到的镜号省略` : '',
     styleText() ? '分析视角 / 风格要求：' + styleText() : '',
   ].filter(Boolean).join('\n');
   const lines = shotLines(shots, fields);
@@ -544,7 +548,7 @@ export function initAI() {
     const shot = currentShot();
     if (!shot) return;
     const m = shotMeta(shot.key) || {};
-    const text = [m.content, m.shotSize && `景别：${m.shotSize}`, m.camera && `运镜：${m.camera}`, m.lighting && `灯光：${m.lighting}`].filter(Boolean).join('\n');
+    const text = [m.content, m.shotSize && `景别：${m.shotSize}`, m.lighting && `灯光：${m.lighting}`, m.style && `风格：${m.style}`, m.camera && `运镜：${m.camera}`, m.tone && `色调：${m.tone}`, m.voice && `声音：${m.voice}`, m.aiPrompt && `AI描述词：${m.aiPrompt}`].filter(Boolean).join('\n');
     if (text && (await copyText(text))) toast('已复制', 'ok');
     else toast('没有可复制的内容');
   });

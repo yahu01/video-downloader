@@ -241,7 +241,7 @@ export function detectShotsWebCodecs(p, opts) {
 
 // 统一入口：按设置选引擎；自动模式下 WebCodecs 失败就回退兼容模式
 export async function detectShots(p, opts) {
-  const { signal } = opts;
+  const { signal, onProgress } = opts;
   const engine = settings.detect.engine;
   if (engine !== 'compat' && canUseWebCodecs()) {
     try {

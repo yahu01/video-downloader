@@ -571,7 +571,7 @@ input[type="checkbox"], input[type="range"] { accent-color: var(--acc); margin: 
 .cv-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .cv-it { position: absolute; background: var(--panel); border: 1px solid var(--line-2); border-radius: 8px; overflow: hidden; cursor: move; }
 .cv-it.sel { border-color: var(--acc); box-shadow: 0 0 0 2px var(--acc-soft); }
-.cv-it img { display: block; max-width: none; }
+.cv-it img { display: block; width: 100%; height: auto; max-width: none; }
 .cv-it .cap { padding: 4px 8px; font-size: 12px; border-top: 1px solid var(--line); white-space: nowrap; }
 .cv-it.text { padding: 10px 12px; font-size: 14px; line-height: 1.6; user-select: text; min-width: 160px; max-width: 360px; white-space: pre-wrap; }
 .cv-it.frame { background: transparent; border: 1.5px dashed var(--acc); border-radius: 2px; }

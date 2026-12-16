@@ -136,18 +136,30 @@ function place(w = 480, h = 270) {
   return { x: Math.round(cx - w / 2 + n * 26), y: Math.round(cy - h / 2 + n * 20) };
 }
 
+// 以长边为基准按视频原始比例缩放：横屏/竖屏/宽银幕都保持真实比例，不写死 16:9
+const ITEM_LONG = 480;
+function boxFor(bw, bh) {
+  if (!bw || !bh) return { w: ITEM_LONG, h: Math.round(ITEM_LONG * 9 / 16) };
+  const k = ITEM_LONG / Math.max(bw, bh);
+  return { w: Math.max(1, Math.round(bw * k)), h: Math.max(1, Math.round(bh * k)) };
+}
+function videoRatio() {
+  const p = S.project;
+  return p?.width && p?.height ? p.width / p.height : 16 / 9;
+}
+
 async function imageItem(source, { label, t, range } = {}) {
   let blob;
-  let w = 480;
-  let h = 270;
+  let bw = 0, bh = 0;
   if (source instanceof Blob) {
     blob = source;
     const bmp = await createImageBitmap(blob).catch(() => null);
-    if (bmp) { h = Math.round((w * bmp.height) / bmp.width); bmp.close(); }
+    if (bmp) { bw = bmp.width; bh = bmp.height; bmp.close(); }
   } else {
     blob = await canvasToBlob(source, 'image/jpeg', 0.86);
-    h = Math.round((w * source.height) / source.width);
+    bw = source.width; bh = source.height;
   }
+  const { w, h } = boxFor(bw, bh);
   const pos = place(w, h);
   return { id: uid('i'), type: 'image', x: pos.x, y: pos.y, w, h, blob, label, t, range };
 }
@@ -181,8 +193,9 @@ function addText(at = null) {
 }
 
 function addFrame(at = null) {
-  const pos = place(480, 270);
-  items.push({ id: uid('i'), type: 'frame', x: pos.x, y: pos.y, w: 480, h: 270, ...(at || {}) });
+  const { w, h } = boxFor(videoRatio(), 1);   // 画框尺寸跟随视频比例
+  const pos = place(w, h);
+  items.push({ id: uid('i'), type: 'frame', x: pos.x, y: pos.y, w, h, ...(at || {}) });
 }
 
 function addTable(at = null) {
@@ -606,8 +619,10 @@ async function openWithShots(keys) {
   setBusy('把镜头放上画布…', 0);
   const added = [];
   const cols = Math.ceil(Math.sqrt(list.length));
-  const cellW = 520;
-  const cellH = 330;
+  // 网格单元按视频真实比例决定，避免竖屏/宽银幕镜头重叠或留白
+  const base = boxFor(videoRatio(), 1);
+  const cellW = base.w + 40;
+  const cellH = base.h + 76;
   // 放在当前视图左上角往右下排开
   const v = view();
   const r = viewport.getBoundingClientRect();

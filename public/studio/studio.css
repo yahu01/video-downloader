@@ -756,7 +756,12 @@ input[type="checkbox"], input[type="range"] { accent-color: var(--acc); margin: 
 .cb-act { display: inline-flex; align-items: center; gap: 4px; background: var(--panel-2); border: 1px solid var(--line-2); color: var(--text); border-radius: 5px; padding: 4px 8px; font: inherit; font-size: 12px; cursor: pointer; }
 .cb-act:hover { border-color: var(--acc); }
 .cb-act .i { width: 14px; height: 14px; }
-.cb-auto { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-2); }
+.cb-auto { display: inline-flex; align-items: center; gap: 7px; font: inherit; font-size: 12px; color: var(--text-2); background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 14px; padding: 4px 8px 4px 10px; cursor: pointer; }
+.cb-auto .cb-switch { position: relative; width: 26px; height: 14px; border-radius: 8px; background: #55565d; transition: background .15s; flex: none; }
+.cb-auto .cb-switch i { position: absolute; left: 2px; top: 2px; width: 10px; height: 10px; border-radius: 50%; background: #fff; transition: left .15s; }
+.cb-auto.on { color: var(--text); border-color: var(--acc); }
+.cb-auto.on .cb-switch { background: var(--acc); }
+.cb-auto.on .cb-switch i { left: 14px; }
 .cb-scroll { overflow: auto; flex: 1; min-height: 0; }
 .cb-table { width: max-content; min-width: 100%; }
 .cb-tr { display: flex; border-bottom: 1px solid #e6e6ea; min-height: 96px; }

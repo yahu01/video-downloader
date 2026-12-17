@@ -263,9 +263,17 @@ function boardNode(it) {
     el('span', { class: 'cb-title' }, icon('table'), el('span', { text: it.title || '分镜表' })),
     el('button', { type: 'button', class: 'cb-act', title: '对整片做 AI 分析', onclick: (e) => { e.stopPropagation(); $('btn-ai-film')?.click(); toast('已在工作区启动整片分析', 'ok'); } }, icon('spark'), el('span', { text: '整片分析' })),
   );
-  const autoBtn = el('label', { class: 'cb-auto', title: '自动播放镜头' },
-    el('span', { text: '自动播放' }),
-    (() => { const c = el('input', { type: 'checkbox' }); c.checked = !!it.autoplay; c.addEventListener('change', (e) => { e.stopPropagation(); it.autoplay = c.checked; commit(); }); return c; })());
+  const autoBtn = el('button', { type: 'button', class: 'cb-auto' + (it.autoplay ? ' on' : ''), title: '自动播放镜头' });
+  const autoTxt = el('span', { text: '自动播放' });
+  const autoSwitch = el('span', { class: 'cb-switch' }, el('i'));
+  autoBtn.append(autoTxt, autoSwitch);
+  autoBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+  autoBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    it.autoplay = !it.autoplay;
+    autoBtn.classList.toggle('on', !!it.autoplay);
+    commit();
+  });
   const dlBtn = el('button', { type: 'button', class: 'cb-act', title: '下载分镜表', onclick: (e) => { e.stopPropagation(); bus.emit('exportDoc', 'sheet'); } }, icon('download'));
   head.append(autoBtn, dlBtn);
 

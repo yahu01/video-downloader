@@ -283,7 +283,7 @@ function boardNode(it) {
     const thumb = el('div', { class: 'cb-filmcell' });
     if (p.thumbs[shot.key]) {
       const img = el('img', { src: urlOf(p.thumbs[shot.key]), alt: '', draggable: 'false', loading: 'lazy' });
-      img.addEventListener('click', (e) => { e.stopPropagation(); player.seek(shot.start); player.toggleLoop(true); player.play(); });
+      img.addEventListener('click', (e) => { e.stopPropagation(); previewShot(shot); });
       img.addEventListener('pointerdown', (e) => e.stopPropagation());
       thumb.append(img);
     }
@@ -371,9 +371,10 @@ function syncSel() {
 }
 
 // 点一下画面物件：右上角浮出小窗循环播放它对应的镜头
-function showPreview(it) {
+function showPreview(it, rangeOverride = null) {
   const p = S.project;
-  if (!p || it.type !== 'image' || it.t == null) return;
+  if (!p) return;
+  if (!rangeOverride && (it.type !== 'image' || it.t == null)) return;
   if (!previewEl) {
     previewEl = el('video', { class: 'cv-preview', muted: true, playsinline: true, title: '点击关闭预览' });
     previewEl.addEventListener('timeupdate', () => {
@@ -382,12 +383,21 @@ function showPreview(it) {
     previewEl.addEventListener('click', () => { previewEl.hidden = true; previewEl.pause(); });
     viewport.append(previewEl);
   }
-  const t = it.t;
-  previewLoop = it.range || [Math.max(0, t - 2), Math.min(p.duration, t + 2)];
-  if (previewEl.src !== player.P.url) previewEl.src = player.P.url;
+  const t = it?.t;
+  previewLoop = rangeOverride || it.range || [Math.max(0, t - 2), Math.min(p.duration, t + 2)];
+  const url = player.P.url || (player.video && player.video.src);
+  if (!url) return;
+  if (previewEl.src !== url) previewEl.src = url;
   previewEl.currentTime = previewLoop[0];
   previewEl.hidden = false;
   previewEl.play().catch(() => {});
+}
+
+// 点击分镜表画面：在画布上浮出小窗循环预览这个镜头（所见即所得）
+function previewShot(shot) {
+  const p = S.project;
+  if (!p) return;
+  showPreview({ t: shot.start }, [shot.start, shot.end]);
 }
 
 function stopPreview() {

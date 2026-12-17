@@ -44,6 +44,10 @@ const str = (v) => (typeof v === 'string' ? v.trim() : '');
 // 允许 AI 填写的列：列在显示、且「列设置 › AI 可填写」里勾了
 const aiFields = () => FIELDS.filter((c) => settings.columns[c.key] && settings.ai.fill[c.key] !== false).map((c) => c.key);
 const styleText = () => (settings.ai.style || '').trim();
+// 输出语言：默认中文；选英文时在提示词末尾加一条硬性要求（标签也用英文）
+const langText = () => (settings.ai.outputLang === 'en'
+  ? 'All output must be written in English, including every field value and the tags array.'
+  : '');
 
 // 把模型结果写进一个镜头。force：覆盖已有内容；否则只填空着的字段
 function applyShot(key, data, fields, force) {
@@ -93,6 +97,7 @@ export async function analyzeShot(shot, { force = false, signal } = {}) {
     '"tags": 3–5 个短标签组成的数组，例如 ["手持", "逆光", "特写"]',
     '看不准的字段填空字符串，不要编造。',
     styleText() ? '分析视角 / 风格要求：' + styleText() : '',
+    langText(),
   ].filter(Boolean).join('\n');
   const data = await chatJSON({ signal, messages: [{ role: 'system', content: sys }, { role: 'user', content: parts }] });
   applyShot(shot.key, data, fields, force);
@@ -170,6 +175,7 @@ export async function analyzeFilm({ signal, onProgress } = {}) {
     '"takeaways": 可借鉴之处，3–6 条，每条一句话',
     need.length ? `"shots": 为下列还没有描述的镜头补充分镜：[{"index": 镜号, ${fields.map((f) => `"${f}": "…"`).join(', ')}}]。需要补的镜号共 ${need.length} 个：${need.slice(0, 60).map((s) => s.index).join('、')}${need.length > 60 ? ' 等' : ''}；只写画面总览图里看得到的镜头，看不到的镜号省略` : '',
     styleText() ? '分析视角 / 风格要求：' + styleText() : '',
+    langText(),
   ].filter(Boolean).join('\n');
   const lines = shotLines(shots, fields);
   const user = [
@@ -230,7 +236,8 @@ export async function askFilm(question, { signal } = {}) {
   const messages = [{
     role: 'system',
     content: '你是资深的导演和拉片讲师。根据下面这部影片的拉片资料回答问题，用中文，条理清晰；' +
-      '提到具体镜头时写上镜号和时间码；资料里没有的不要编造。\n\n' + filmContext(),
+      '提到具体镜头时写上镜号和时间码；资料里没有的不要编造。' +
+      (settings.ai.outputLang === 'en' ? ' Answer in English.' : '') + '\n\n' + filmContext(),
   }];
   for (const item of p.report.chat.slice(-8)) {
     messages.push({ role: 'user', content: item.q }, { role: 'assistant', content: item.a });

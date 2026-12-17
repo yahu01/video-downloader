@@ -7,7 +7,7 @@ import * as player from './player.js';
 import { library, openVideo, deleteVideo, closeProject } from './session.js';
 import { db, storeSizes, storageEstimate } from './db.js';
 import { applyLang, t } from './i18n.js';
-import { modal, toast, confirmDialog, segControl } from './ui.js';
+import { modal, toast, confirmDialog, promptDialog, segControl } from './ui.js';
 import { auth, credits, openLogin, openAccount, openTopup } from './studio-auth.js';
 import { canPickDir, pickExportDir, clearExportDir } from './exporter.js';
 import { PROVIDERS, aiConfig, saveAiConfig, providersFor, testConnection, testAsr, fetchModels } from './aiprovider.js';
@@ -201,17 +201,45 @@ function pageAI(rebuild) {
     chk.addEventListener('change', () => saveSettings({ ai: { fill: { [c.key]: chk.checked } } }));
     return el('label', { class: 'check' }, chk, c.label);
   });
-  const presetSel = el('select', { class: 'ghost-btn xs', title: '分析预设' },
-    el('option', { value: '', text: t('选择预设…') }),
-    ...ANALYSIS_PRESETS.map(([name]) => el('option', { value: name, text: name })));
+  const customPresets = () => (Array.isArray(settings.ai.presets) ? settings.ai.presets.filter((p) => p && p.name) : []);
+  const presetSel = el('select', { class: 'ghost-btn xs', title: '分析预设' });
+  const rebuildPresetSel = () => {
+    clear(presetSel);
+    presetSel.append(
+      el('option', { value: '', text: t('选择预设…') }),
+      ...ANALYSIS_PRESETS.map(([name]) => el('option', { value: 'b:' + name, text: name })),
+      ...customPresets().map((p) => el('option', { value: 'u:' + p.name, text: '★ ' + p.name })));
+  };
+  rebuildPresetSel();
   presetSel.addEventListener('change', () => {
-    const hit = ANALYSIS_PRESETS.find(([name]) => name === presetSel.value);
-    if (!hit) return;
-    const applyPreset = () => { style.value = hit[1]; saveSettings({ ai: { style: hit[1] } }); presetSel.value = ''; };
-    if (style.value.trim() && style.value.trim() !== hit[1]) {
+    const v = presetSel.value;
+    const text = v.startsWith('b:')
+      ? ANALYSIS_PRESETS.find(([name]) => name === v.slice(2))?.[1]
+      : v.startsWith('u:') ? customPresets().find((p) => p.name === v.slice(2))?.text : null;
+    if (!text) return;
+    const applyPreset = () => { style.value = text; saveSettings({ ai: { style: text } }); presetSel.value = ''; };
+    if (style.value.trim() && style.value.trim() !== text) {
       confirmDialog({ title: t('覆盖分析指令'), message: t('当前已有自定义分析指令，会被预设覆盖。继续吗？'), okText: t('覆盖') }).then((ok) => { if (ok) applyPreset(); });
     } else applyPreset();
   });
+  const savePreset = async () => {
+    const text = style.value.trim();
+    if (!text) { toast('先在下面「分析指令」里写好指令，再存为预设', 'warn', 4000); return; }
+    const name = await promptDialog({ title: '保存为预设', label: '预设名称', placeholder: '例如：竖屏带货拆解' });
+    if (!name) return;
+    saveSettings({ ai: { presets: [...customPresets().filter((p) => p.name !== name), { name, text }] } });
+    rebuildPresetSel();
+    toast(`已保存预设「${name}」`, 'ok');
+  };
+  const delPreset = async () => {
+    const v = presetSel.value;
+    if (!v.startsWith('u:')) { toast('先在预设列表里选中一个自定义预设（★ 开头）再删除', 'warn', 4000); return; }
+    const name = v.slice(2);
+    if (!(await confirmDialog({ title: '删除预设', message: `删除自定义预设「${name}」？内置预设不受影响。`, danger: true, okText: '删除' }))) return;
+    saveSettings({ ai: { presets: customPresets().filter((p) => p.name !== name) } });
+    rebuildPresetSel();
+    toast('已删除预设', 'ok');
+  };
   return [
     ...(showPlatform ? [group(t('平台积分'),
       rowEl(t('使用平台积分跑 AI'), platformHint, platformSwitch),
@@ -230,8 +258,11 @@ function pageAI(rebuild) {
       rowEl('单镜截图帧数', '固定帧数控制积分消耗；自适应按镜头长短取 1–3 帧',
         selectEl([['auto', '自适应（1–3 帧）'], ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => [String(n), `固定 ${n} 帧`])],
           String(settings.ai.shotFrames ?? 'auto'), (v) => saveSettings({ ai: { shotFrames: v } }))),
-      rowEl('分析预设', '常用的分析视角，选中即填入下面的指令框',
-        el('div', { class: 'row', style: 'justify-content:flex-end' }, presetSel)),
+      rowEl('分析预设', '常用的分析视角，选中即填入下面的指令框；也可把当前指令存成自己的预设（★ 开头）',
+        el('div', { class: 'row', style: 'justify-content:flex-end' },
+          presetSel, miniBtn('存为预设', savePreset), miniBtn('删除', delPreset))),
+      rowEl('输出语言', 'AI 分析结果、整片报告与追问回答使用的语言',
+        selectEl([['zh', '中文'], ['en', 'English']], settings.ai.outputLang === 'en' ? 'en' : 'zh', (v) => saveSettings({ ai: { outputLang: v } }))),
       rowEl('分析指令', '只影响分析的侧重点，留空用默认', style),
     ),
   ];
@@ -417,10 +448,35 @@ export function openHelp() {
 export function openLibrary() {
   const list = el('div', { class: 'pick-list' });
   const urls = [];
+  const checked = new Set();          // 批量删除：勾选的视频 id
+  const selAll = el('button', { type: 'button', class: 'mini-btn', text: '全选', onclick: () => {
+    const boxes = [...list.querySelectorAll('input[type=checkbox]')];
+    const selectAll = checked.size < boxes.length;   // 还有没勾的 → 全选；已全勾 → 全不选
+    checked.clear();
+    for (const b of boxes) { b.checked = selectAll; if (selectAll) checked.add(b.dataset.vid); }
+    syncBar();
+  } });
+  const delSel = el('button', { type: 'button', class: 'mini-btn danger', text: '删除所选', onclick: async () => {
+    if (!checked.size) { toast('先勾选要删除的视频', 'warn', 3000); return; }
+    if (!(await confirmDialog({ title: '批量删除', message: `删除勾选的 ${checked.size} 个视频和它们的拉片工程、素材？无法恢复。`, danger: true, okText: '删除' }))) return;
+    for (const id of [...checked]) await deleteVideo(id);
+    checked.clear();
+    toast('已删除所选视频', 'ok');
+    render();
+  } });
+  const bar = el('div', { class: 'row', style: 'justify-content:flex-start;margin-bottom:10px' }, selAll, delSel);
+  const syncBar = () => {
+    selAll.textContent = checked.size ? '全不选' : '全选';
+    delSel.textContent = checked.size ? `删除所选（${checked.size}）` : '删除所选';
+  };
+  let renderSeq = 0;                  // 批量删除会连续触发多次渲染（手动 + library 事件），只留最新一次
   const render = async () => {
-    clear(list);
+    const seq = ++renderSeq;
     const projects = await db.all('projects');
     const videos = [...library.videos].sort((a, b) => (b.lastOpened || 0) - (a.lastOpened || 0));
+    if (seq !== renderSeq) return;    // 已有更新的渲染排队，交给它
+    clear(list);
+    list.append(bar);
     if (!videos.length) {
       list.append(el('div', { class: 'empty-tip', text: '本地库里还没有视频：点「导入视频…」，或把文件拖进页面' }));
       return;
@@ -436,7 +492,13 @@ export function openLibrary() {
       } else {
         thumb = el('div', { class: 'pi-ph' }, icon('film'));
       }
-      const node = el('div', { class: 'pick-item' }, thumb,
+      const chk = el('input', { type: 'checkbox', 'aria-label': '选择 ' + v.name });
+      chk.dataset.vid = v.id;
+      chk.checked = checked.has(v.id);
+      chk.addEventListener('change', () => { if (chk.checked) checked.add(v.id); else checked.delete(v.id); syncBar(); });
+      const pickCheck = el('label', { class: 'pick-check', title: '勾选后可批量删除' }, chk);
+      pickCheck.addEventListener('click', (e) => e.stopPropagation());
+      const node = el('div', { class: 'pick-item' }, pickCheck, thumb,
         el('div', { class: 'grow' },
           el('div', { class: 'pi-name', text: v.name }),
           el('div', { class: 'pi-meta', text: `${fmtDur(v.duration || 0)} · ${fmtBytes(v.size || 0)}${v.width ? ' · ' + v.width + '×' + v.height : ''}${rec ? ' · ' + rec.shotCount + ' 个镜头' : ''}` })),
@@ -444,12 +506,14 @@ export function openLibrary() {
           e.stopPropagation();
           if (await confirmDialog({ title: '删除视频', message: `「${v.name}」和它的拉片工程、素材都会从本地库删除，且无法恢复。确定吗？`, danger: true, okText: '删除' })) {
             await deleteVideo(v.id);
+            checked.delete(v.id);
             render();
           }
         } }, icon('trash')));
       node.addEventListener('click', async () => { await openVideo(v.id); m.close(); });
       list.append(node);
     }
+    syncBar();
   };
   list.append(el('div', { class: 'row', style: 'justify-content:flex-start;margin-bottom:10px' },
     el('button', { type: 'button', class: 'mini-btn', text: '导入工程备份（.cutgo）…', onclick: async () => {

@@ -677,6 +677,8 @@ input[type="checkbox"], input[type="range"] { accent-color: var(--acc); margin: 
 .cv.collapsed .cv-expand { display: inline-flex; }
 .cv-world:empty::after { content: "从左侧把镜头、静帧拖进来，或双击添加"; position: absolute; left: 24px; top: 24px; color: var(--text-3); font-size: 13px; white-space: nowrap; }
 .pick-item .pi-ph { width: 72px; aspect-ratio: 16 / 9; border-radius: 4px; background: var(--panel-2); display: flex; align-items: center; justify-content: center; color: var(--text-3); flex: none; }
+.pick-check { flex: none; display: flex; align-items: center; cursor: pointer; }
+.pick-check input[type=checkbox] { width: 15px; height: 15px; accent-color: var(--acc); cursor: pointer; }
 .about-mark { font-size: 26px; font-weight: 700; margin-bottom: 4px; }
 .about-mark b { color: var(--acc); font-style: italic; }
 .about-mark small { font-size: 12px; font-weight: 400; margin-left: 4px; }

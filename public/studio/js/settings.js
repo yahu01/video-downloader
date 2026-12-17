@@ -24,6 +24,8 @@ export const DEFAULTS = {
     fill: { shotSize: true, camera: true, lighting: true, content: true },
     platformOptOut: false,        // true = 不用平台积分，改用下面填的自己的 Key（默认登录就用积分）
     shotFrames: 'auto',           // 单镜分析截图帧数：'auto'（按镜头长短 1–3 帧）或固定 1–8
+    outputLang: 'zh',             // AI 输出语言：zh | en
+    presets: [],                  // 用户自定义分析预设：[{ name, text }]
   },
   tableFilter: 'all',           // 分镜表筛选：all / fav / ai / todo
   boardRefCol: false,           // 画布分镜表是否显示空白「参考列」

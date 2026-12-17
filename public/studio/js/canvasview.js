@@ -70,6 +70,17 @@ function fitAll() {
   if (!r.width) return;
   const v = view();
   if (!items.length) { Object.assign(v, { x: r.width / 2, y: r.height / 2, k: 1 }); applyView(); return; }
+  // 以分镜表为主时按宽度适配（表格内部可滚动），避免因行数多被压到很小、控件点不中
+  if (items.length === 1 && items[0].type === 'board') {
+    const b = items[0];
+    const k = Math.max(0.5, Math.min(1, (r.width - 48) / Math.max(1, b.w)));
+    v.k = k;
+    v.x = 24 - b.x * k;
+    v.y = 24 - b.y * k;
+    v.fitted = true;
+    applyView();
+    return;
+  }
   const x0 = Math.min(...items.map((it) => it.x));
   const y0 = Math.min(...items.map((it) => it.y));
   const x1 = Math.max(...items.map((it) => it.x + widthOf(it)));
@@ -226,7 +237,7 @@ function addBoard(at = null) {
   const textW = 96;
   const width = 56 + FILM_W + 120 + cols.length * textW + 24;
   const pos = place(Math.min(1500, width), 600);
-  const item = { id: uid('i'), type: 'board', x: pos.x, y: pos.y, w: Math.min(1500, width), title: '分镜表', autoplay: false, ...(at || {}) };
+  const item = { id: uid('i'), type: 'board', x: pos.x, y: pos.y, w: Math.min(1500, width), h: 520, title: '分镜表', autoplay: false, ...(at || {}) };
   items.push(item);
   return item;
 }
@@ -361,7 +372,7 @@ function nodeOf(it) {
   } else if (it.type === 'frame') {
     node = el('div', { class: 'cv-it frame', style: `left:${it.x}px;top:${it.y}px;width:${it.w}px;height:${it.h}px` }, resizeHandle());
   } else if (it.type === 'board') {
-    node = el('div', { class: 'cv-it board', style: `left:${it.x}px;top:${it.y}px;width:${it.w}px` }, boardNode(it), resizeHandle());
+    node = el('div', { class: 'cv-it board', style: `left:${it.x}px;top:${it.y}px;width:${it.w}px;height:${it.h || 520}px` }, boardNode(it), resizeHandle());
   } else {
     const table = el('table', {},
       el('thead', {}, el('tr', {}, ...it.cols.map((c) => el('th', { text: c })))),
